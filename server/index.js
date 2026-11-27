@@ -1,0 +1,64 @@
+const express = require('express')
+const mongoose = require('mongoose')
+const cors = require('cors')
+require('dotenv').config()
+
+const peopleRoutes = require('./routes/people')
+const expensesRoutes = require('./routes/expenses')
+
+const app = express()
+const PORT = process.env.PORT || 5000
+
+// Middleware
+app.use(cors())
+app.use(express.json())
+
+// Health check
+app.get('/api/health', (req, res) => {
+  const dbState = mongoose.connection.readyState
+  const statusMap = {
+    0: 'disconnected',
+    1: 'connected',
+    2: 'connecting',
+    3: 'disconnecting',
+  }
+  res.status(200).json({
+    status: 'OK',
+    server: 'SplitEasy API',
+    database: statusMap[dbState] || 'unknown',
+  })
+})
+
+// API Routes
+app.use('/api/people', peopleRoutes)
+app.use('/api/expenses', expensesRoutes)
+
+// 404 Catch-all for undefined API routes
+app.use('/api/*', (req, res) => {
+  res.status(404).json({ error: 'Route not found' })
+})
+
+// Global Error Handler
+app.use((err, req, res, next) => {
+  console.error('Unhandled Server Error:', err)
+  res.status(500).json({ error: 'Internal Server Error' })
+})
+
+// Database Connection & Server Startup
+const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/spliteasy'
+
+mongoose
+  .connect(MONGO_URI)
+  .then(() => {
+    console.log('✅ Connected to MongoDB successfully')
+    app.listen(PORT, () => {
+      console.log(`🚀 SplitEasy Server running on http://localhost:${PORT}`)
+    })
+  })
+  .catch((err) => {
+    console.error('❌ MongoDB connection error:', err.message)
+    console.log('⚠️ Starting server in degraded mode (check your MONGO_URI in server/.env)...')
+    app.listen(PORT, () => {
+      console.log(`🚀 SplitEasy Server listening on http://localhost:${PORT} (without active DB)`)
+    })
+  })

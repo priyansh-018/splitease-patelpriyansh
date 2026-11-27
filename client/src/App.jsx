@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import {
   Wallet,
   Users,
@@ -12,8 +12,17 @@ import {
   DollarSign,
   Tag,
   HandCoins,
-  RotateCcw
+  RotateCcw,
+  Pencil,
+  X,
+  Check,
+  AlertCircle,
+  WifiOff,
+  Loader2,
+  Calendar
 } from 'lucide-react'
+
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
 
 const THEMES = [
   { id: 'trip', label: '🏖️ Trip' },
@@ -23,98 +32,146 @@ const THEMES = [
 ]
 
 export default function App() {
-  // --- State ---
-  const [members, setMembers] = useState(() => {
-    const saved = localStorage.getItem('members')
-    return saved ? JSON.parse(saved) : []
-  })
+  // --- Core State ---
+  const [people, setPeople] = useState([])
+  const [expenses, setExpenses] = useState([])
+  const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'trip')
 
-  const [expenses, setExpenses] = useState(() => {
-    const saved = localStorage.getItem('expenses')
-    return saved ? JSON.parse(saved) : []
-  })
+  // UI & Network States
+  const [loading, setLoading] = useState(true)
+  const [serverOnline, setServerOnline] = useState(true)
+  const [error, setError] = useState('')
 
-  const [theme, setTheme] = useState(() => {
-    return localStorage.getItem('theme') || 'trip'
-  })
-
-  // Form inputs
+  // Form Inputs
   const [nameInput, setNameInput] = useState('')
   const [description, setDescription] = useState('')
   const [amount, setAmount] = useState('')
-  const [paidBy, setPaidBy] = useState(members[0] || '')
-  const [error, setError] = useState('')
+  const [paidBy, setPaidBy] = useState('')
 
-  // Save to localStorage whenever data changes
-  useEffect(() => {
-    localStorage.setItem('members', JSON.stringify(members))
-  }, [members])
+  // Edit Expense State (Stretch Goal: PUT /api/expenses/:id)
+  const [editingExpenseId, setEditingExpenseId] = useState(null)
+  const [editDesc, setEditDesc] = useState('')
+  const [editAmount, setEditAmount] = useState('')
+  const [editPaidBy, setEditPaidBy] = useState('')
 
-  useEffect(() => {
-    localStorage.setItem('expenses', JSON.stringify(expenses))
-  }, [expenses])
+  // Members list (strings) derived from people
+  const members = useMemo(() => people.map((p) => p.name), [people])
 
+  // Sync theme to localStorage
   useEffect(() => {
     localStorage.setItem('theme', theme)
   }, [theme])
 
-  // Update paidBy dropdown default when members list changes
+  // Default paidBy to first member
   useEffect(() => {
     if (members.length > 0 && !members.includes(paidBy)) {
       setPaidBy(members[0])
     }
   }, [members, paidBy])
 
-  // --- Calculations (derived on each render) ---
-  const totalSpent = expenses.reduce((sum, item) => sum + Number(item.amount), 0)
-  const equalShare = members.length > 0 ? totalSpent / members.length : 0
+  // --- Initial Data Fetch on Mount ---
+  const fetchData = async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const [peopleRes, expensesRes] = await Promise.all([
+        fetch(`${API_BASE}/people`),
+        fetch(`${API_BASE}/expenses`),
+      ])
 
-  // Calculate each person's total paid and their balance (paid - equal share)
-  const balances = members.map((member) => {
-    const paid = expenses
-      .filter((e) => e.paidBy === member)
-      .reduce((sum, e) => sum + Number(e.amount), 0)
+      if (!peopleRes.ok || !expensesRes.ok) {
+        throw new Error('Server returned an error status')
+      }
 
-    const net = paid - equalShare // positive: owed money, negative: owes money
+      const peopleData = await peopleRes.json()
+      const expensesData = await expensesRes.json()
 
-    return {
-      name: member,
-      paid,
-      net,
-      diff: Math.abs(net),
-      status: net > 0.01 ? 'owed' : net < -0.01 ? 'owes' : 'settled',
+      setPeople(peopleData)
+      setExpenses(expensesData)
+      setServerOnline(true)
+
+      // Fallback cache
+      localStorage.setItem('cached_people', JSON.stringify(peopleData))
+      localStorage.setItem('cached_expenses', JSON.stringify(expensesData))
+    } catch (err) {
+      console.warn('Backend connection failed, loading cached data if available:', err)
+      setServerOnline(false)
+      const cachedP = localStorage.getItem('cached_people')
+      const cachedE = localStorage.getItem('cached_expenses')
+      if (cachedP) setPeople(JSON.parse(cachedP))
+      if (cachedE) setExpenses(JSON.parse(cachedE))
+    } finally {
+      setLoading(false)
     }
-  })
-
-  // "Who pays whom" settlements
-  const settlements = []
-  const debtors = balances.filter((b) => b.net < -0.01).map((b) => ({ name: b.name, amount: Math.abs(b.net) }))
-  const creditors = balances.filter((b) => b.net > 0.01).map((b) => ({ name: b.name, amount: b.net }))
-
-  let d = 0
-  let c = 0
-  while (d < debtors.length && c < creditors.length) {
-    const debtor = debtors[d]
-    const creditor = creditors[c]
-    const payment = Math.min(debtor.amount, creditor.amount)
-
-    if (payment > 0.01) {
-      settlements.push({
-        from: debtor.name,
-        to: creditor.name,
-        amount: payment,
-      })
-    }
-
-    debtor.amount -= payment
-    creditor.amount -= payment
-
-    if (debtor.amount < 0.01) d++
-    if (creditor.amount < 0.01) c++
   }
 
-  // --- Handlers ---
-  const handleAddMember = (e) => {
+  useEffect(() => {
+    fetchData()
+  }, [])
+
+  // --- Calculations ---
+  const totalSpent = useMemo(() => {
+    return expenses.reduce((sum, item) => sum + Number(item.amount || 0), 0)
+  }, [expenses])
+
+  const equalShare = members.length > 0 ? totalSpent / members.length : 0
+
+  const balances = useMemo(() => {
+    return members.map((member) => {
+      const paid = expenses
+        .filter((e) => e.paidBy === member)
+        .reduce((sum, e) => sum + Number(e.amount || 0), 0)
+
+      const net = paid - equalShare
+      return {
+        name: member,
+        paid,
+        net,
+        diff: Math.abs(net),
+        status: net > 0.01 ? 'owed' : net < -0.01 ? 'owes' : 'settled',
+      }
+    })
+  }, [members, expenses, equalShare])
+
+  // Who pays whom settlement plan
+  const settlements = useMemo(() => {
+    const debtors = balances.filter((b) => b.net < -0.01).map((b) => ({ name: b.name, amount: Math.abs(b.net) }))
+    const creditors = balances.filter((b) => b.net > 0.01).map((b) => ({ name: b.name, amount: b.net }))
+
+    const result = []
+    let d = 0
+    let c = 0
+
+    const dList = debtors.map((x) => ({ ...x }))
+    const cList = creditors.map((x) => ({ ...x }))
+
+    while (d < dList.length && c < cList.length) {
+      const debtor = dList[d]
+      const creditor = cList[c]
+      const payment = Math.min(debtor.amount, creditor.amount)
+
+      if (payment > 0.01) {
+        result.push({
+          from: debtor.name,
+          to: creditor.name,
+          amount: payment,
+        })
+      }
+
+      debtor.amount -= payment
+      creditor.amount -= payment
+
+      if (debtor.amount < 0.01) d++
+      if (creditor.amount < 0.01) c++
+    }
+
+    return result
+  }, [balances])
+
+  // --- Handlers (API Connected) ---
+
+  // 1. Add Person (POST /api/people)
+  const handleAddMember = async (e) => {
     e.preventDefault()
     setError('')
     const trimmed = nameInput.trim()
@@ -127,27 +184,52 @@ export default function App() {
       setError('Maximum 6 members allowed.')
       return
     }
-    if (members.some((m) => m.toLowerCase() === trimmed.toLowerCase())) {
-      setError(`"${trimmed}" is already in the group.`)
+
+    try {
+      const res = await fetch(`${API_BASE}/people`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: trimmed }),
+      })
+
+      const data = await res.json()
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to add person')
+      }
+
+      setPeople((prev) => [...prev, data])
+      setNameInput('')
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  // 2. Remove Person (DELETE /api/people/:id)
+  const handleRemoveMember = async (person) => {
+    if (!window.confirm(`Removing ${person.name} will also delete all their recorded expenses. Proceed?`)) {
       return
     }
+    setError('')
 
-    setMembers([...members, trimmed])
-    setNameInput('')
-  }
+    try {
+      const res = await fetch(`${API_BASE}/people/${person._id}`, {
+        method: 'DELETE',
+      })
 
-  const handleRemoveMember = (name) => {
-    const hasExpenses = expenses.some((e) => e.paidBy === name)
-    if (hasExpenses) {
-      if (!window.confirm(`Removing ${name} will also delete their expenses. Proceed?`)) {
-        return
+      if (!res.ok) {
+        const data = await res.json()
+        throw new Error(data.error || 'Failed to remove person')
       }
-      setExpenses(expenses.filter((e) => e.paidBy !== name))
+
+      setPeople((prev) => prev.filter((p) => p._id !== person._id))
+      setExpenses((prev) => prev.filter((exp) => exp.paidBy !== person.name))
+    } catch (err) {
+      setError(err.message)
     }
-    setMembers(members.filter((m) => m !== name))
   }
 
-  const handleAddExpense = (e) => {
+  // 3. Add Expense (POST /api/expenses)
+  const handleAddExpense = async (e) => {
     e.preventDefault()
     setError('')
 
@@ -156,7 +238,7 @@ export default function App() {
       return
     }
     if (!description.trim()) {
-      setError('Please enter a description.')
+      setError('Please enter an expense description.')
       return
     }
 
@@ -165,30 +247,102 @@ export default function App() {
       setError('Please enter a valid amount greater than 0.')
       return
     }
-
-    const newExpense = {
-      id: Date.now().toString(),
-      description: description.trim(),
-      amount: numAmount,
-      paidBy,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    if (!paidBy) {
+      setError('Please select who paid.')
+      return
     }
 
-    setExpenses([newExpense, ...expenses])
-    setDescription('')
-    setAmount('')
+    try {
+      const res = await fetch(`${API_BASE}/expenses`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          description: description.trim(),
+          amount: numAmount,
+          paidBy,
+        }),
+      })
+
+      const data = await res.json()
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to add expense')
+      }
+
+      setExpenses((prev) => [data, ...prev])
+      setDescription('')
+      setAmount('')
+    } catch (err) {
+      setError(err.message)
+    }
   }
 
-  const handleDeleteExpense = (id) => {
-    setExpenses(expenses.filter((e) => e.id !== id))
+  // 4. Delete Expense (DELETE /api/expenses/:id)
+  const handleDeleteExpense = async (id) => {
+    setError('')
+    try {
+      const res = await fetch(`${API_BASE}/expenses/${id}`, {
+        method: 'DELETE',
+      })
+
+      if (!res.ok) {
+        const data = await res.json()
+        throw new Error(data.error || 'Failed to delete expense')
+      }
+
+      setExpenses((prev) => prev.filter((e) => e._id !== id))
+    } catch (err) {
+      setError(err.message)
+    }
   }
 
-  const handleClearAll = () => {
-    if (window.confirm('Clear all members and expenses to start fresh?')) {
-      setMembers([])
-      setExpenses([])
-      localStorage.clear()
-      setError('')
+  // 5. Edit Expense (PUT /api/expenses/:id) - Stretch Goal
+  const startEditing = (exp) => {
+    setEditingExpenseId(exp._id)
+    setEditDesc(exp.description)
+    setEditAmount(exp.amount)
+    setEditPaidBy(exp.paidBy)
+  }
+
+  const cancelEditing = () => {
+    setEditingExpenseId(null)
+    setEditDesc('')
+    setEditAmount('')
+    setEditPaidBy('')
+  }
+
+  const handleUpdateExpense = async (id) => {
+    setError('')
+    const numAmount = parseFloat(editAmount)
+
+    if (!editDesc.trim()) {
+      setError('Description cannot be empty.')
+      return
+    }
+    if (!numAmount || numAmount <= 0) {
+      setError('Amount must be greater than 0.')
+      return
+    }
+
+    try {
+      const res = await fetch(`${API_BASE}/expenses/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          description: editDesc.trim(),
+          amount: numAmount,
+          paidBy: editPaidBy,
+        }),
+      })
+
+      const data = await res.json()
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to update expense')
+      }
+
+      setExpenses((prev) => prev.map((item) => (item._id === id ? data : item)))
+      cancelEditing()
+    } catch (err) {
+      setError(err.message)
     }
   }
 
@@ -204,19 +358,41 @@ export default function App() {
             <h1 className="text-xl font-bold tracking-tight text-stone-900">SplitEasy</h1>
           </div>
 
-          <button
-            onClick={handleClearAll}
-            title="Reset data"
-            className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-stone-600 bg-stone-100 hover:bg-stone-200 transition-colors border border-stone-200"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Clear All</span>
-          </button>
+          <div className="flex items-center space-x-2">
+            {!serverOnline && (
+              <span className="flex items-center space-x-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-amber-100 text-amber-800 border border-amber-200">
+                <WifiOff className="w-3.5 h-3.5" />
+                <span>Offline Mode</span>
+              </span>
+            )}
+            <button
+              onClick={fetchData}
+              title="Refresh data from server"
+              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-stone-600 bg-stone-100 hover:bg-stone-200 transition-colors border border-stone-200"
+            >
+              <RotateCcw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+          </div>
         </div>
       </header>
 
       {/* Main Container */}
       <main className="max-w-5xl mx-auto px-4 py-6">
+        {/* Offline Server Banner */}
+        {!serverOnline && (
+          <div className="mb-6 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start space-x-3">
+            <AlertCircle className="w-5 h-5 shrink-0 text-amber-600 mt-0.5" />
+            <div>
+              <p className="font-semibold text-sm">Express Server Offline</p>
+              <p className="mt-0.5 text-amber-700">
+                Cannot connect to the backend API at <code className="bg-amber-100 px-1 py-0.5 rounded">{API_BASE}</code>.
+                Make sure the server is running: <code className="bg-amber-100 px-1 py-0.5 rounded">cd server && npm run dev</code>.
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Error Alert */}
         {error && (
           <div className="mb-6 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm flex items-center justify-between">
@@ -224,6 +400,14 @@ export default function App() {
             <button onClick={() => setError('')} className="font-bold text-xs ml-2 text-rose-500 hover:text-rose-700">
               Dismiss
             </button>
+          </div>
+        )}
+
+        {/* Loading Spinner */}
+        {loading && (
+          <div className="mb-6 p-4 text-center text-xs text-stone-500 flex items-center justify-center space-x-2">
+            <Loader2 className="w-4 h-4 animate-spin text-stone-700" />
+            <span>Loading people and expenses from database...</span>
           </div>
         )}
 
@@ -326,21 +510,22 @@ export default function App() {
               {/* Members Chips */}
               <div className="space-y-1">
                 <p className="text-xs font-medium text-stone-400">Current Members (Min 2, Max 6):</p>
-                {members.length === 0 ? (
+                {people.length === 0 ? (
                   <p className="text-xs text-stone-400 italic py-1.5">No members added yet.</p>
                 ) : (
                   <div className="flex flex-wrap gap-1.5 pt-1">
-                    {members.map((name) => (
+                    {people.map((person) => (
                       <span
-                        key={name}
+                        key={person._id || person.name}
                         className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium bg-stone-50 text-stone-800 border border-stone-200"
                       >
                         <span className="w-1.5 h-1.5 rounded-full bg-stone-700"></span>
-                        {name}
+                        {person.name}
                         <button
                           type="button"
-                          onClick={() => handleRemoveMember(name)}
+                          onClick={() => handleRemoveMember(person)}
                           className="text-stone-400 hover:text-rose-600 transition-colors ml-0.5 text-sm font-bold"
+                          title={`Remove ${person.name}`}
                         >
                           ×
                         </button>
@@ -525,7 +710,7 @@ export default function App() {
               )}
             </div>
 
-            {/* 5. Expense List */}
+            {/* 5. Expense List (with Edit Stretch Goal & Date Sorting) */}
             <div className="p-5 rounded-2xl border border-stone-200 bg-white shadow-2xs">
               <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center space-x-2">
@@ -542,30 +727,100 @@ export default function App() {
                   No expenses added yet.
                 </p>
               ) : (
-                <div className="divide-y divide-stone-100 max-h-[300px] overflow-y-auto">
-                  {expenses.map((exp) => (
-                    <div key={exp.id} className="py-2.5 flex items-center justify-between">
-                      <div>
-                        <p className="text-sm font-medium text-stone-900">{exp.description}</p>
-                        <p className="text-xs text-stone-500">
-                          Paid by <span className="font-semibold text-stone-700">{exp.paidBy}</span> • {exp.time}
-                        </p>
-                      </div>
+                <div className="divide-y divide-stone-100 max-h-[340px] overflow-y-auto">
+                  {expenses.map((exp) => {
+                    const isEditing = editingExpenseId === exp._id
+                    const formattedDate = exp.date
+                      ? new Date(exp.date).toLocaleDateString([], { month: 'short', day: 'numeric' })
+                      : 'Today'
 
-                      <div className="flex items-center space-x-3">
-                        <span className="text-sm font-bold text-stone-900 font-mono">
-                          ₹{Number(exp.amount).toLocaleString()}
-                        </span>
-                        <button
-                          onClick={() => handleDeleteExpense(exp.id)}
-                          title="Delete"
-                          className="text-stone-400 hover:text-rose-600 transition-colors p-1"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                    return (
+                      <div key={exp._id || exp.id} className="py-2.5">
+                        {isEditing ? (
+                          /* Inline Edit Row (PUT /api/expenses/:id) */
+                          <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-200 space-y-2">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <input
+                                type="text"
+                                value={editDesc}
+                                onChange={(e) => setEditDesc(e.target.value)}
+                                placeholder="Description"
+                                className="text-xs px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white"
+                              />
+                              <input
+                                type="number"
+                                value={editAmount}
+                                onChange={(e) => setEditAmount(e.target.value)}
+                                placeholder="Amount"
+                                className="text-xs px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white font-mono"
+                              />
+                              <select
+                                value={editPaidBy}
+                                onChange={(e) => setEditPaidBy(e.target.value)}
+                                className="text-xs px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white"
+                              >
+                                {members.map((m) => (
+                                  <option key={m} value={m}>
+                                    {m}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="flex justify-end space-x-2">
+                              <button
+                                onClick={cancelEditing}
+                                className="px-2.5 py-1 text-xs text-stone-600 hover:text-stone-900 border border-stone-200 rounded-lg bg-white"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                onClick={() => handleUpdateExpense(exp._id)}
+                                className="px-2.5 py-1 text-xs text-white bg-stone-900 hover:bg-stone-800 rounded-lg flex items-center space-x-1"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Save</span>
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          /* Standard View Row */
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <p className="text-sm font-medium text-stone-900">{exp.description}</p>
+                              <p className="text-xs text-stone-500 flex items-center space-x-1">
+                                <span>Paid by <strong className="font-semibold text-stone-700">{exp.paidBy}</strong></span>
+                                <span>•</span>
+                                <span className="flex items-center gap-0.5 text-stone-400">
+                                  <Calendar className="w-3 h-3" />
+                                  {formattedDate}
+                                </span>
+                              </p>
+                            </div>
+
+                            <div className="flex items-center space-x-2">
+                              <span className="text-sm font-bold text-stone-900 font-mono">
+                                ₹{Number(exp.amount).toLocaleString()}
+                              </span>
+                              <button
+                                onClick={() => startEditing(exp)}
+                                title="Edit Expense"
+                                className="text-stone-400 hover:text-stone-800 transition-colors p-1"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => handleDeleteExpense(exp._id || exp.id)}
+                                title="Delete Expense"
+                                className="text-stone-400 hover:text-rose-600 transition-colors p-1"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </div>
