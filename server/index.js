@@ -45,7 +45,7 @@ app.use((err, req, res, next) => {
 })
 
 // Database Connection & Server Startup
-const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/spliteasy'
+const MONGO_URI = process.env.MONGO_URI || process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/spliteasy'
 
 mongoose
   .connect(MONGO_URI)
