@@ -1,140 +1,164 @@
 const express = require('express')
-const router = express.Router()
+const mongoose = require('mongoose')
 const Expense = require('../models/Expense')
-const Person = require('../models/Person')
+const Group = require('../models/Group')
+const auth = require('../middleware/auth')
 
-// GET /api/expenses - List all expenses, newest first
+const router = express.Router({ mergeParams: true })
+router.use(auth)
+
+async function findOwnedGroup(groupId, userId) {
+  if (!mongoose.Types.ObjectId.isValid(groupId)) return null
+  return Group.findOne({ _id: groupId, owner: userId })
+}
+
+function findMatchingMember(members, paidBy) {
+  const target = String(paidBy || '').trim().toLowerCase()
+  return members.find((m) => m.toLowerCase() === target) || null
+}
+
+// GET /api/groups/:id/expenses - List a group's expenses, newest first
 router.get('/', async (req, res) => {
   try {
-    const expenses = await Expense.find().sort({ date: -1, createdAt: -1 })
+    const group = await findOwnedGroup(req.params.id, req.user.id)
+    if (!group) {
+      return res.status(404).json({ error: 'Group not found.' })
+    }
+
+    const expenses = await Expense.find({ group: group._id }).sort({ date: -1, createdAt: -1 })
     res.status(200).json(expenses)
-  } catch (error) {
-    res.status(500).json({ error: 'Failed to fetch expenses' })
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch expenses.' })
   }
 })
 
-// POST /api/expenses - Add an expense
+// POST /api/groups/:id/expenses - Add an expense to a group
 router.post('/', async (req, res) => {
   try {
+    const group = await findOwnedGroup(req.params.id, req.user.id)
+    if (!group) {
+      return res.status(404).json({ error: 'Group not found.' })
+    }
+
     const { description, amount, paidBy, date } = req.body
 
-    // Validation 1: missing description
-    if (!description || !description.trim()) {
-      return res.status(400).json({ error: 'Description is required' })
+    if (!description || !String(description).trim()) {
+      return res.status(400).json({ error: 'Description is required.' })
     }
 
-    // Validation 2: amount is not above 0
     const parsedAmount = Number(amount)
     if (isNaN(parsedAmount) || parsedAmount <= 0) {
-      return res.status(400).json({ error: 'Amount must be a number greater than 0' })
+      return res.status(400).json({ error: 'Amount must be a number greater than 0.' })
     }
 
-    // Validation 3: unknown person check
-    if (!paidBy || !paidBy.trim()) {
-      return res.status(400).json({ error: 'PaidBy is required' })
+    if (!paidBy || !String(paidBy).trim()) {
+      return res.status(400).json({ error: 'PaidBy is required.' })
     }
 
-    const trimmedPaidBy = paidBy.trim()
-    const personExists = await Person.findOne({
-      name: { $regex: new RegExp(`^${trimmedPaidBy}$`, 'i') },
-    })
-
-    if (!personExists) {
+    const matchedMember = findMatchingMember(group.members, paidBy)
+    if (!matchedMember) {
       return res.status(400).json({
-        error: `Unknown person "${trimmedPaidBy}". Person must be registered in the group first.`,
+        error: `"${String(paidBy).trim()}" is not a member of "${group.name}".`,
       })
     }
 
-    const expense = new Expense({
-      description: description.trim(),
+    const expense = await Expense.create({
+      group: group._id,
+      description: String(description).trim(),
       amount: parsedAmount,
-      paidBy: personExists.name,
+      paidBy: matchedMember,
       date: date ? new Date(date) : new Date(),
     })
 
-    await expense.save()
     res.status(201).json(expense)
-  } catch (error) {
-    res.status(500).json({ error: 'Failed to create expense' })
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to create expense.' })
   }
 })
 
-// PUT /api/expenses/:id - Edit an expense
-router.put('/:id', async (req, res) => {
+// PUT /api/groups/:id/expenses/:expenseId - Edit an expense
+router.put('/:expenseId', async (req, res) => {
   try {
-    const { id } = req.params
+    const group = await findOwnedGroup(req.params.id, req.user.id)
+    if (!group) {
+      return res.status(404).json({ error: 'Group not found.' })
+    }
+
+    const { expenseId } = req.params
+    if (!mongoose.Types.ObjectId.isValid(expenseId)) {
+      return res.status(404).json({ error: 'Expense not found.' })
+    }
+
+    const expense = await Expense.findOne({ _id: expenseId, group: group._id })
+    if (!expense) {
+      return res.status(404).json({ error: 'Expense not found.' })
+    }
+
     const { description, amount, paidBy, date } = req.body
 
-    const existingExpense = await Expense.findById(id)
-    if (!existingExpense) {
-      return res.status(404).json({ error: 'Expense not found' })
+    if (description !== undefined) {
+      if (!String(description).trim()) {
+        return res.status(400).json({ error: 'Description cannot be empty.' })
+      }
+      expense.description = String(description).trim()
     }
 
-    // Validation 1: description
-    if (description !== undefined && (!description || !description.trim())) {
-      return res.status(400).json({ error: 'Description cannot be empty' })
-    }
-
-    // Validation 2: amount
     if (amount !== undefined) {
       const parsedAmount = Number(amount)
       if (isNaN(parsedAmount) || parsedAmount <= 0) {
-        return res.status(400).json({ error: 'Amount must be a number greater than 0' })
+        return res.status(400).json({ error: 'Amount must be a number greater than 0.' })
       }
+      expense.amount = parsedAmount
     }
 
-    // Validation 3: unknown person
-    let verifiedPaidByName = existingExpense.paidBy
     if (paidBy !== undefined) {
-      if (!paidBy || !paidBy.trim()) {
-        return res.status(400).json({ error: 'PaidBy cannot be empty' })
+      if (!String(paidBy).trim()) {
+        return res.status(400).json({ error: 'PaidBy cannot be empty.' })
       }
-      const trimmedPaidBy = paidBy.trim()
-      const personExists = await Person.findOne({
-        name: { $regex: new RegExp(`^${trimmedPaidBy}$`, 'i') },
-      })
-      if (!personExists) {
+      const matchedMember = findMatchingMember(group.members, paidBy)
+      if (!matchedMember) {
         return res.status(400).json({
-          error: `Unknown person "${trimmedPaidBy}". Person must be registered in the group first.`,
+          error: `"${String(paidBy).trim()}" is not a member of "${group.name}".`,
         })
       }
-      verifiedPaidByName = personExists.name
+      expense.paidBy = matchedMember
     }
 
-    if (description !== undefined) existingExpense.description = description.trim()
-    if (amount !== undefined) existingExpense.amount = Number(amount)
-    if (paidBy !== undefined) existingExpense.paidBy = verifiedPaidByName
-    if (date !== undefined) existingExpense.date = new Date(date)
-
-    await existingExpense.save()
-    res.status(200).json(existingExpense)
-  } catch (error) {
-    if (error.name === 'CastError') {
-      return res.status(404).json({ error: 'Expense not found' })
+    if (date !== undefined) {
+      expense.date = new Date(date)
     }
-    res.status(500).json({ error: 'Failed to update expense' })
+
+    await expense.save()
+    res.status(200).json(expense)
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to update expense.' })
   }
 })
 
-// DELETE /api/expenses/:id - Delete an expense
-router.delete('/:id', async (req, res) => {
+// DELETE /api/groups/:id/expenses/:expenseId - Delete an expense
+router.delete('/:expenseId', async (req, res) => {
   try {
-    const { id } = req.params
+    const group = await findOwnedGroup(req.params.id, req.user.id)
+    if (!group) {
+      return res.status(404).json({ error: 'Group not found.' })
+    }
 
-    const expense = await Expense.findByIdAndDelete(id)
+    const { expenseId } = req.params
+    if (!mongoose.Types.ObjectId.isValid(expenseId)) {
+      return res.status(404).json({ error: 'Expense not found.' })
+    }
+
+    const expense = await Expense.findOneAndDelete({ _id: expenseId, group: group._id })
     if (!expense) {
-      return res.status(404).json({ error: 'Expense not found' })
+      return res.status(404).json({ error: 'Expense not found.' })
     }
 
     res.status(200).json({
-      message: 'Expense deleted successfully',
-      deletedExpenseId: id,
+      message: 'Expense deleted successfully.',
+      deletedExpenseId: expenseId,
     })
-  } catch (error) {
-    if (error.name === 'CastError') {
-      return res.status(404).json({ error: 'Expense not found' })
-    }
-    res.status(500).json({ error: 'Failed to delete expense' })
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to delete expense.' })
   }
 })
 

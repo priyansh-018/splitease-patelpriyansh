@@ -1,8 +1,8 @@
 # SplitEasy - Shared Expense Tracker (MERN)
 
-SplitEasy is a full-stack MERN expense sharing application built for **Week 2** of the **CodGen Virtual Internship Program**.
+SplitEasy is a multi-user full-stack MERN expense sharing application built for **Week 3** of the **CodGen Virtual Internship Program**.
 
-The application consists of a **React + Vite + Tailwind CSS** frontend in `client/` and an **Express + MongoDB Atlas + Mongoose** REST API in `server/`.
+Users can register and log in securely with JWT authentication, create their own private groups (2 to 6 members), and track expenses, balances, and smart settlements inside each group.
 
 ---
 
@@ -10,65 +10,71 @@ The application consists of a **React + Vite + Tailwind CSS** frontend in `clien
 
 ```text
 SplitEasy/
-├── client/                 # React frontend (Vite + Tailwind CSS)
+├── client/                     # React frontend (Vite + Tailwind CSS)
 │   ├── src/
-│   │   ├── App.jsx         # Connected to backend API
+│   │   ├── App.jsx             # Login/Register, Groups list, Expense page
 │   │   └── main.jsx
 │   ├── index.html
 │   └── package.json
-├── server/                 # Express REST API
+├── server/                     # Express REST API
+│   ├── middleware/
+│   │   └── auth.js             # JWT Bearer token verification
 │   ├── models/
-│   │   ├── Person.js       # Person schema (name)
-│   │   └── Expense.js      # Expense schema (description, amount, paidBy, date)
+│   │   ├── User.js             # User schema (name, email, hashed password)
+│   │   ├── Group.js            # Group schema (name, owner, members[])
+│   │   └── Expense.js          # Expense schema (group, description, amount, paidBy, date)
 │   ├── routes/
-│   │   ├── people.js       # /api/people routes
-│   │   └── expenses.js     # /api/expenses routes
-│   ├── .env.example        # Template for environment variables
-│   ├── index.js            # Express server entry point
+│   │   ├── auth.js             # /api/auth routes
+│   │   ├── groups.js           # /api/groups routes
+│   │   └── expenses.js         # /api/groups/:id/expenses routes
+│   ├── .env.example            # Template for PORT, MONGO_URI, JWT_SECRET
+│   ├── index.js                # Express server entry point
 │   └── package.json
 ├── README.md
-└── package.json            # Root workspace helper scripts
+└── package.json                # Root workspace helper scripts
 ```
 
 ---
 
-## 🔌 API Endpoints Built
+## 🔌 API Endpoints
 
-| Method | Endpoint | Description | Status Code |
+### Authentication
+| Method | Endpoint | Description | Login Needed |
 | :--- | :--- | :--- | :--- |
-| **GET** | `/api/people` | List all people | `200` |
-| **POST** | `/api/people` | Add a person `{ name }` (rejects duplicates) | `201` |
-| **DELETE** | `/api/people/:id` | Remove person and their associated expenses | `200` |
-| **GET** | `/api/expenses` | List all expenses, newest first | `200` |
-| **POST** | `/api/expenses` | Add an expense `{ description, amount, paidBy }` | `201` |
-| **PUT** | `/api/expenses/:id` | Edit an expense (Stretch Goal) | `200` |
-| **DELETE** | `/api/expenses/:id` | Delete an expense | `200` |
+| **POST** | `/api/auth/register` | Create account `{ name, email, password }`, return `{ token, user }` | No |
+| **POST** | `/api/auth/login` | Log in `{ email, password }`, return `{ token, user }` | No |
+| **GET** | `/api/auth/me` | Return currently logged-in user | Yes |
 
-### Input Validation
-- Returns `400 Bad Request` if:
-  - Description is missing or empty.
-  - Amount is missing or $\le 0$.
-  - Person (`paidBy`) does not exist in the registered people collection.
-  - Duplicate person name is submitted.
-- Returns `404 Not Found` if an ID does not exist.
+### Groups & Expenses (All require `Authorization: Bearer <token>`)
+| Method | Endpoint | Description | Login Needed |
+| :--- | :--- | :--- | :--- |
+| **GET** | `/api/groups` | List only the logged-in user's groups | Yes |
+| **POST** | `/api/groups` | Create a group `{ name, members }` (2 to 6 members) | Yes |
+| **PUT** | `/api/groups/:id` | Rename a group or add a member (Stretch Goal) | Yes |
+| **DELETE** | `/api/groups/:id` | Delete a group and all its expenses | Yes |
+| **GET** | `/api/groups/:id/expenses` | List a group's expenses, newest first | Yes |
+| **POST** | `/api/groups/:id/expenses` | Add an expense (`paidBy` must be a group member) | Yes |
+| **PUT** | `/api/groups/:id/expenses/:expenseId` | Edit an expense in the group | Yes |
+| **DELETE** | `/api/groups/:id/expenses/:expenseId` | Delete an expense in the group | Yes |
+
+- Returns `401 Unauthorized` when the Bearer token is missing or invalid.
+- Returns `400 Bad Request` for invalid input or duplicate registrations/members.
+- Returns `404 Not Found` when a group/expense does not exist or belongs to another user.
 
 ---
 
 ## 🚀 How to Run Locally
 
 ### 1. Configure Server Environment
-1. Navigate to the `server/` directory:
+1. Copy `server/.env.example` to `server/.env`:
    ```bash
-   cd server
+   cp server/.env.example server/.env
    ```
-2. Copy `.env.example` to `.env`:
-   ```bash
-   cp .env.example .env
-   ```
-3. Open `server/.env` and replace `MONGO_URI` with your **MongoDB Atlas connection string**:
+2. Update `server/.env` with your MongoDB Atlas URI and JWT secret:
    ```env
    PORT=5000
    MONGO_URI=mongodb+srv://<username>:<password>@cluster0.mongodb.net/spliteasy?retryWrites=true&w=majority
+   JWT_SECRET=your_super_secret_key
    ```
 
 ### 2. Start the Backend Server
@@ -77,7 +83,7 @@ cd server
 npm install
 npm run dev
 ```
-The server will start on `http://localhost:5000`.
+The server runs on `http://localhost:5000`.
 
 ### 3. Start the Frontend Client
 In a new terminal window:
@@ -86,14 +92,4 @@ cd client
 npm install
 npm run dev
 ```
-The client will start on `http://localhost:5173`.
-
----
-
-## ✨ Features (Week 2 Completed)
-- **Database Persistence:** All members and expenses are stored in MongoDB Atlas and survive page refreshes.
-- **Cascading Deletes:** Deleting a person automatically removes all expenses associated with them.
-- **Live Settlements:** "Who pays whom" algorithm minimizes debt transactions among group members.
-- **Expense Editing (Stretch Goal):** Inline edit button that invokes `PUT /api/expenses/:id`.
-- **Date Tracking (Stretch Goal):** Expenses are stored with dates and sorted newest first.
-- **Graceful Fallbacks:** Shows clear offline warnings and loading indicators if the backend server is unreachable.
+The client runs on `http://localhost:5173`.
