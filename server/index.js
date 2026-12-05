@@ -1,7 +1,13 @@
+const dns = require('dns')
 const express = require('express')
 const mongoose = require('mongoose')
 const cors = require('cors')
 require('dotenv').config()
+
+// Fallback if Node's c-ares resolver defaults to loopback without a local DNS service
+if (dns.getServers().every((ip) => ip === '127.0.0.1' || ip === '::1')) {
+  dns.setServers(['8.8.8.8', '1.1.1.1'])
+}
 
 const authRoutes = require('./routes/auth')
 const groupRoutes = require('./routes/groups')
