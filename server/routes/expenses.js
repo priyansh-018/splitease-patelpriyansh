@@ -17,6 +17,32 @@ function findMatchingMember(members, paidBy) {
   return members.find((m) => m.toLowerCase() === target) || null
 }
 
+function validateSplitAmong(groupMembers, splitAmong) {
+  if (splitAmong === undefined || splitAmong === null) {
+    return { splitAmong: [] }
+  }
+  if (!Array.isArray(splitAmong)) {
+    return { error: 'splitAmong must be an array of group member names.' }
+  }
+  if (splitAmong.length === 0) {
+    return { splitAmong: [] }
+  }
+
+  const matched = []
+  const seen = new Set()
+  for (const item of splitAmong) {
+    const member = findMatchingMember(groupMembers, item)
+    if (!member) {
+      return { error: `"${String(item || '').trim()}" is not a member of this group.` }
+    }
+    if (!seen.has(member)) {
+      seen.add(member)
+      matched.push(member)
+    }
+  }
+  return { splitAmong: matched }
+}
+
 // GET /api/groups/:id/expenses - List a group's expenses, newest first
 router.get('/', async (req, res) => {
   try {
@@ -40,7 +66,7 @@ router.post('/', async (req, res) => {
       return res.status(404).json({ error: 'Group not found.' })
     }
 
-    const { description, amount, paidBy, date } = req.body
+    const { description, amount, paidBy, splitAmong, date } = req.body
 
     if (!description || !String(description).trim()) {
       return res.status(400).json({ error: 'Description is required.' })
@@ -62,11 +88,17 @@ router.post('/', async (req, res) => {
       })
     }
 
+    const splitResult = validateSplitAmong(group.members, splitAmong)
+    if (splitResult.error) {
+      return res.status(400).json({ error: splitResult.error })
+    }
+
     const expense = await Expense.create({
       group: group._id,
       description: String(description).trim(),
       amount: parsedAmount,
       paidBy: matchedMember,
+      splitAmong: splitResult.splitAmong,
       date: date ? new Date(date) : new Date(),
     })
 
@@ -94,7 +126,7 @@ router.put('/:expenseId', async (req, res) => {
       return res.status(404).json({ error: 'Expense not found.' })
     }
 
-    const { description, amount, paidBy, date } = req.body
+    const { description, amount, paidBy, splitAmong, date } = req.body
 
     if (description !== undefined) {
       if (!String(description).trim()) {
@@ -122,6 +154,14 @@ router.put('/:expenseId', async (req, res) => {
         })
       }
       expense.paidBy = matchedMember
+    }
+
+    if (splitAmong !== undefined) {
+      const splitResult = validateSplitAmong(group.members, splitAmong)
+      if (splitResult.error) {
+        return res.status(400).json({ error: splitResult.error })
+      }
+      expense.splitAmong = splitResult.splitAmong
     }
 
     if (date !== undefined) {

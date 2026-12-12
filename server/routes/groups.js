@@ -3,6 +3,7 @@ const mongoose = require('mongoose')
 const Group = require('../models/Group')
 const Expense = require('../models/Expense')
 const auth = require('../middleware/auth')
+const { calculateSettlements } = require('../utils/settlements')
 
 const router = express.Router()
 router.use(auth)
@@ -27,6 +28,11 @@ function validateMembers(members) {
   }
 
   return { members: cleaned }
+}
+
+function findMatchingMember(members, candidate) {
+  const target = String(candidate || '').trim().toLowerCase()
+  return members.find((m) => m.toLowerCase() === target) || null
 }
 
 // GET /api/groups - List only the logged-in user's groups
@@ -136,6 +142,71 @@ router.delete('/:id', async (req, res) => {
     })
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete group.' })
+  }
+})
+
+// GET /api/groups/:id/settlements - Compute group totals, balances, and payments
+router.get('/:id/settlements', async (req, res) => {
+  try {
+    const { id } = req.params
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ error: 'Group not found.' })
+    }
+
+    const group = await Group.findOne({ _id: id, owner: req.user.id })
+    if (!group) {
+      return res.status(404).json({ error: 'Group not found.' })
+    }
+
+    const expenses = await Expense.find({ group: group._id })
+    const result = calculateSettlements(group.members, expenses)
+    res.status(200).json(result)
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to calculate settlements.' })
+  }
+})
+
+// POST /api/groups/:id/settlements/pay - Mark a settle-up payment as paid (Stretch Goal)
+router.post('/:id/settlements/pay', async (req, res) => {
+  try {
+    const { id } = req.params
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ error: 'Group not found.' })
+    }
+
+    const group = await Group.findOne({ _id: id, owner: req.user.id })
+    if (!group) {
+      return res.status(404).json({ error: 'Group not found.' })
+    }
+
+    const { from, to, amount } = req.body
+    const matchedFrom = findMatchingMember(group.members, from)
+    const matchedTo = findMatchingMember(group.members, to)
+
+    if (!matchedFrom || !matchedTo || matchedFrom === matchedTo) {
+      return res.status(400).json({ error: 'Valid payer and receiver members are required.' })
+    }
+
+    const parsedAmount = Number(amount)
+    if (isNaN(parsedAmount) || parsedAmount <= 0) {
+      return res.status(400).json({ error: 'Settlement amount must be greater than 0.' })
+    }
+
+    const settlementExpense = await Expense.create({
+      group: group._id,
+      description: `Settlement: ${matchedFrom} paid ${matchedTo}`,
+      amount: parsedAmount,
+      paidBy: matchedFrom,
+      splitAmong: [matchedTo],
+      isSettlement: true,
+    })
+
+    const expenses = await Expense.find({ group: group._id })
+    const settlements = calculateSettlements(group.members, expenses)
+
+    res.status(201).json({ settlementExpense, settlements })
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to record settlement payment.' })
   }
 })
 

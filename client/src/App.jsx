@@ -27,8 +27,14 @@ import {
   User as UserIcon
 } from 'lucide-react'
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
+const rawApiUrl = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/+$/, '')
+const API_BASE = rawApiUrl.endsWith('/api') ? rawApiUrl : `${rawApiUrl}/api`
 const TOKEN_KEY = 'spliteasy_token'
+
+function formatMoney(val) {
+  const num = Number(val || 0)
+  return Number.isInteger(num) ? num.toLocaleString() : num.toFixed(2)
+}
 
 export default function App() {
   // --- Auth State ---
@@ -45,7 +51,14 @@ export default function App() {
   const [groups, setGroups] = useState([])
   const [selectedGroup, setSelectedGroup] = useState(null)
   const [expenses, setExpenses] = useState([])
+  const [settlementData, setSettlementData] = useState({
+    total: 0,
+    sharePerPerson: 0,
+    balances: [],
+    payments: [],
+  })
   const [loading, setLoading] = useState(false)
+  const [payingKey, setPayingKey] = useState('')
   const [error, setError] = useState('')
 
   // --- Create Group Form State ---
@@ -53,7 +66,7 @@ export default function App() {
   const [memberDraft, setMemberDraft] = useState('')
   const [draftMembers, setDraftMembers] = useState([])
 
-  // --- Group Rename / Add Member (Stretch Goal) ---
+  // --- Group Rename / Add Member ---
   const [renamingGroup, setRenamingGroup] = useState(false)
   const [renameValue, setRenameValue] = useState('')
   const [addMemberInput, setAddMemberInput] = useState('')
@@ -62,12 +75,14 @@ export default function App() {
   const [description, setDescription] = useState('')
   const [amount, setAmount] = useState('')
   const [paidBy, setPaidBy] = useState('')
+  const [splitAmong, setSplitAmong] = useState([])
 
   // --- Edit Expense State ---
   const [editingExpenseId, setEditingExpenseId] = useState(null)
   const [editDesc, setEditDesc] = useState('')
   const [editAmount, setEditAmount] = useState('')
   const [editPaidBy, setEditPaidBy] = useState('')
+  const [editSplitAmong, setEditSplitAmong] = useState([])
 
   // --- Logout Helper ---
   const logout = useCallback((message = '') => {
@@ -77,6 +92,7 @@ export default function App() {
     setGroups([])
     setSelectedGroup(null)
     setExpenses([])
+    setSettlementData({ total: 0, sharePerPerson: 0, balances: [], payments: [] })
     setError(message)
   }, [])
 
@@ -94,7 +110,6 @@ export default function App() {
         headers,
       })
 
-      // Auto-logout on 401 for protected routes
       if (res.status === 401 && !path.startsWith('/auth/login') && !path.startsWith('/auth/register')) {
         logout('Your session expired. Please log in again.')
         throw new Error('Session expired. Please log in again.')
@@ -150,10 +165,23 @@ export default function App() {
     }
   }, [user, apiFetch])
 
-  // --- Load Expenses when a Group is opened ---
+  // --- Fetch both expenses & settlements for active group ---
+  const refreshGroupDetails = useCallback(
+    async (groupId) => {
+      const [expData, settleData] = await Promise.all([
+        apiFetch(`/groups/${groupId}/expenses`),
+        apiFetch(`/groups/${groupId}/settlements`),
+      ])
+      setExpenses(expData)
+      setSettlementData(settleData)
+    },
+    [apiFetch]
+  )
+
   const openGroup = async (group) => {
     setSelectedGroup(group)
     setPaidBy(group.members[0] || '')
+    setSplitAmong(group.members)
     setRenamingGroup(false)
     setAddMemberInput('')
     setEditingExpenseId(null)
@@ -161,8 +189,7 @@ export default function App() {
     setError('')
 
     try {
-      const data = await apiFetch(`/groups/${group._id}/expenses`)
-      setExpenses(data)
+      await refreshGroupDetails(group._id)
     } catch (err) {
       setError(err.message)
     } finally {
@@ -260,13 +287,14 @@ export default function App() {
       if (selectedGroup?._id === group._id) {
         setSelectedGroup(null)
         setExpenses([])
+        setSettlementData({ total: 0, sharePerPerson: 0, balances: [], payments: [] })
       }
     } catch (err) {
       setError(err.message)
     }
   }
 
-  // --- Stretch Goal: Rename Group & Add Member to Existing Group ---
+  // --- Rename Group & Add Member ---
   const handleRenameGroup = async (e) => {
     e.preventDefault()
     if (!renameValue.trim()) {
@@ -300,13 +328,36 @@ export default function App() {
       })
       setSelectedGroup(updated)
       setGroups((prev) => prev.map((g) => (g._id === updated._id ? updated : g)))
+      setSplitAmong(updated.members)
       setAddMemberInput('')
+      await refreshGroupDetails(updated._id)
     } catch (err) {
       setError(err.message)
     }
   }
 
-  // --- Expense Handlers (inside selectedGroup) ---
+  // --- Split Toggle Helpers (Stretch Goal 2) ---
+  const groupMembers = useMemo(() => selectedGroup?.members || [], [selectedGroup])
+  const activePaidBy = groupMembers.includes(paidBy) ? paidBy : groupMembers[0] || ''
+  const activeSplitAmong = useMemo(() => {
+    const valid = splitAmong.filter((m) => groupMembers.includes(m))
+    return valid.length > 0 ? valid : groupMembers
+  }, [splitAmong, groupMembers])
+
+  const toggleSplitMember = (member, currentList, setter) => {
+    if (currentList.includes(member)) {
+      if (currentList.length <= 1) {
+        setError('At least 1 member must share this expense.')
+        return
+      }
+      setter(currentList.filter((m) => m !== member))
+    } else {
+      setter([...currentList, member])
+    }
+    setError('')
+  }
+
+  // --- Expense Handlers ---
   const handleAddExpense = async (e) => {
     e.preventDefault()
     setError('')
@@ -321,18 +372,22 @@ export default function App() {
       return
     }
 
+    const isEveryone = activeSplitAmong.length === groupMembers.length
+
     try {
-      const created = await apiFetch(`/groups/${selectedGroup._id}/expenses`, {
+      await apiFetch(`/groups/${selectedGroup._id}/expenses`, {
         method: 'POST',
         body: JSON.stringify({
           description: description.trim(),
           amount: numAmount,
           paidBy: activePaidBy,
+          splitAmong: isEveryone ? [] : activeSplitAmong,
         }),
       })
-      setExpenses((prev) => [created, ...prev])
+      await refreshGroupDetails(selectedGroup._id)
       setDescription('')
       setAmount('')
+      setSplitAmong(groupMembers)
     } catch (err) {
       setError(err.message)
     }
@@ -350,16 +405,20 @@ export default function App() {
       return
     }
 
+    const validEditSplit = editSplitAmong.filter((m) => groupMembers.includes(m))
+    const isEveryone = validEditSplit.length === 0 || validEditSplit.length === groupMembers.length
+
     try {
-      const updated = await apiFetch(`/groups/${selectedGroup._id}/expenses/${expenseId}`, {
+      await apiFetch(`/groups/${selectedGroup._id}/expenses/${expenseId}`, {
         method: 'PUT',
         body: JSON.stringify({
           description: editDesc.trim(),
           amount: numAmount,
           paidBy: editPaidBy,
+          splitAmong: isEveryone ? [] : validEditSplit,
         }),
       })
-      setExpenses((prev) => prev.map((item) => (item._id === expenseId ? updated : item)))
+      await refreshGroupDetails(selectedGroup._id)
       setEditingExpenseId(null)
     } catch (err) {
       setError(err.message)
@@ -372,62 +431,33 @@ export default function App() {
       await apiFetch(`/groups/${selectedGroup._id}/expenses/${expenseId}`, {
         method: 'DELETE',
       })
-      setExpenses((prev) => prev.filter((item) => item._id !== expenseId))
+      await refreshGroupDetails(selectedGroup._id)
     } catch (err) {
       setError(err.message)
     }
   }
 
-  // --- Calculations inside Selected Group ---
-  const groupMembers = useMemo(() => selectedGroup?.members || [], [selectedGroup])
-  const activePaidBy = groupMembers.includes(paidBy) ? paidBy : groupMembers[0] || ''
-
-  const totalSpent = useMemo(() => {
-    return expenses.reduce((sum, item) => sum + Number(item.amount || 0), 0)
-  }, [expenses])
-
-  const equalShare = groupMembers.length > 0 ? totalSpent / groupMembers.length : 0
-
-  const balances = useMemo(() => {
-    return groupMembers.map((member) => {
-      const paid = expenses
-        .filter((e) => e.paidBy === member)
-        .reduce((sum, e) => sum + Number(e.amount || 0), 0)
-      const net = paid - equalShare
-      return {
-        name: member,
-        paid,
-        net,
-        diff: Math.abs(net),
-        status: net > 0.01 ? 'owed' : net < -0.01 ? 'owes' : 'settled',
-      }
-    })
-  }, [groupMembers, expenses, equalShare])
-
-  const settlements = useMemo(() => {
-    const debtors = balances.filter((b) => b.net < -0.01).map((b) => ({ name: b.name, amount: Math.abs(b.net) }))
-    const creditors = balances.filter((b) => b.net > 0.01).map((b) => ({ name: b.name, amount: b.net }))
-
-    const result = []
-    let d = 0
-    let c = 0
-
-    while (d < debtors.length && c < creditors.length) {
-      const debtor = debtors[d]
-      const creditor = creditors[c]
-      const payment = Math.min(debtor.amount, creditor.amount)
-
-      if (payment > 0.01) {
-        result.push({ from: debtor.name, to: creditor.name, amount: payment })
-      }
-
-      debtor.amount -= payment
-      creditor.amount -= payment
-      if (debtor.amount < 0.01) d++
-      if (creditor.amount < 0.01) c++
+  // --- Mark Payment as Paid (Stretch Goal 1) ---
+  const handleMarkAsPaid = async (payment) => {
+    const key = `${payment.from}->${payment.to}`
+    setPayingKey(key)
+    setError('')
+    try {
+      await apiFetch(`/groups/${selectedGroup._id}/settlements/pay`, {
+        method: 'POST',
+        body: JSON.stringify({
+          from: payment.from,
+          to: payment.to,
+          amount: payment.amount,
+        }),
+      })
+      await refreshGroupDetails(selectedGroup._id)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setPayingKey('')
     }
-    return result
-  }, [balances])
+  }
 
   // --- Loading Auth Check Screen ---
   if (authChecking) {
@@ -446,7 +476,6 @@ export default function App() {
     return (
       <div className="min-h-screen bg-[#FAF8F5] text-stone-900 flex flex-col justify-center items-center px-4 py-10">
         <div className="w-full max-w-md">
-          {/* Logo Header */}
           <div className="flex items-center justify-center space-x-2.5 mb-6">
             <div className="w-10 h-10 rounded-xl bg-stone-900 text-white flex items-center justify-center shadow-xs">
               <Wallet className="w-5 h-5" />
@@ -454,9 +483,7 @@ export default function App() {
             <h1 className="text-2xl font-bold tracking-tight text-stone-900">SplitEasy</h1>
           </div>
 
-          {/* Auth Card */}
           <div className="p-6 rounded-2xl border border-stone-200 bg-white shadow-2xs">
-            {/* Mode Tabs */}
             <div className="grid grid-cols-2 gap-1 p-1 bg-stone-100 rounded-xl mb-5 text-xs font-semibold">
               <button
                 type="button"
@@ -564,22 +591,21 @@ export default function App() {
       {/* Top Navbar */}
       <header className="border-b border-stone-200 bg-[#FAF8F5]/90 backdrop-blur-md sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 py-3.5 flex items-center justify-between gap-3">
-          <div className="flex items-center space-x-2.5">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedGroup(null)
-                setExpenses([])
-                setError('')
-              }}
-              className="flex items-center space-x-2.5 hover:opacity-85 transition-opacity"
-            >
-              <div className="w-9 h-9 rounded-xl bg-stone-900 text-white flex items-center justify-center shadow-xs">
-                <Wallet className="w-4 h-4" />
-              </div>
-              <h1 className="text-xl font-bold tracking-tight text-stone-900">SplitEasy</h1>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedGroup(null)
+              setExpenses([])
+              setSettlementData({ total: 0, sharePerPerson: 0, balances: [], payments: [] })
+              setError('')
+            }}
+            className="flex items-center space-x-2.5 hover:opacity-85 transition-opacity"
+          >
+            <div className="w-9 h-9 rounded-xl bg-stone-900 text-white flex items-center justify-center shadow-xs">
+              <Wallet className="w-4 h-4" />
+            </div>
+            <h1 className="text-xl font-bold tracking-tight text-stone-900">SplitEasy</h1>
+          </button>
 
           <div className="flex items-center space-x-3">
             <span className="text-xs font-medium text-stone-600 hidden sm:inline">
@@ -599,12 +625,12 @@ export default function App() {
       <main className="max-w-5xl mx-auto px-4 py-6">
         {/* Error Alert */}
         {error && (
-          <div className="mb-6 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm flex items-center justify-between">
+          <div className="mb-6 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm flex items-center justify-between gap-2">
             <div className="flex items-center space-x-2">
               <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
               <span>{error}</span>
             </div>
-            <button onClick={() => setError('')} className="font-bold text-xs ml-2 text-rose-500 hover:text-rose-700">
+            <button onClick={() => setError('')} className="font-bold text-xs shrink-0 text-rose-500 hover:text-rose-700">
               Dismiss
             </button>
           </div>
@@ -621,7 +647,6 @@ export default function App() {
         {/* VIEW 1: GROUPS LIST & CREATE GROUP */}
         {!selectedGroup ? (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Left: Create New Group */}
             <div className="lg:col-span-5">
               <div className="p-5 rounded-2xl border border-stone-200 bg-white shadow-2xs">
                 <div className="flex items-center space-x-2 mb-4">
@@ -700,7 +725,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Right: User's Private Groups List */}
             <div className="lg:col-span-7">
               <div className="p-5 rounded-2xl border border-stone-200 bg-white shadow-2xs">
                 <div className="flex items-center justify-between mb-4">
@@ -766,15 +790,16 @@ export default function App() {
             </div>
           </div>
         ) : (
-          /* VIEW 2: EXPENSE PAGE INSIDE SELECTED GROUP */
+          /* VIEW 2: EXPENSE & SETTLE UP PAGE INSIDE SELECTED GROUP */
           <div>
             {/* Group Sub-Header */}
             <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center space-x-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <button
                   onClick={() => {
                     setSelectedGroup(null)
                     setExpenses([])
+                    setSettlementData({ total: 0, sharePerPerson: 0, balances: [], payments: [] })
                     setError('')
                   }}
                   className="flex items-center space-x-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-white border border-stone-200 text-stone-700 hover:bg-stone-100 transition-colors"
@@ -829,7 +854,7 @@ export default function App() {
                 </div>
                 <div>
                   <p className="text-xs uppercase font-medium text-stone-500">Total Spent</p>
-                  <p className="text-xl font-extrabold tracking-tight">₹{totalSpent.toLocaleString()}</p>
+                  <p className="text-xl font-extrabold tracking-tight">₹{formatMoney(settlementData.total)}</p>
                 </div>
               </div>
 
@@ -850,9 +875,10 @@ export default function App() {
                   <Receipt className="w-5 h-5" />
                 </div>
                 <div>
-                  <p className="text-xs uppercase font-medium text-stone-500">Equal Share</p>
+                  <p className="text-xs uppercase font-medium text-stone-500">Share Per Person</p>
                   <p className="text-xl font-extrabold tracking-tight">
-                    ₹{equalShare.toFixed(2)} <span className="text-xs font-normal text-stone-400">/ person</span>
+                    ₹{formatMoney(settlementData.sharePerPerson)}{' '}
+                    <span className="text-xs font-normal text-stone-400">/ person</span>
                   </p>
                 </div>
               </div>
@@ -862,7 +888,7 @@ export default function App() {
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               {/* Left Column: Members & Add Expense */}
               <div className="lg:col-span-5 space-y-6">
-                {/* Group Members Card (with Stretch Goal: Add Member) */}
+                {/* Group Members Card */}
                 <div className="p-5 rounded-2xl border border-stone-200 bg-white shadow-2xs">
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center space-x-2">
@@ -954,9 +980,42 @@ export default function App() {
                       </div>
                     </div>
 
+                    {/* Stretch Goal: Choose who shares this expense */}
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="text-xs font-medium text-stone-600">Split Among</label>
+                        <button
+                          type="button"
+                          onClick={() => setSplitAmong(groupMembers)}
+                          className="text-[11px] font-medium text-stone-500 hover:text-stone-900 underline"
+                        >
+                          Select all
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {groupMembers.map((member) => {
+                          const selected = activeSplitAmong.includes(member)
+                          return (
+                            <button
+                              key={member}
+                              type="button"
+                              onClick={() => toggleSplitMember(member, activeSplitAmong, setSplitAmong)}
+                              className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                                selected
+                                  ? 'bg-stone-900 text-white border-stone-900'
+                                  : 'bg-stone-50 text-stone-500 border-stone-200 hover:bg-stone-100'
+                              }`}
+                            >
+                              {member}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+
                     <button
                       type="submit"
-                      className="w-full mt-2 py-2 px-4 rounded-xl text-sm font-medium bg-stone-900 hover:bg-stone-800 text-white transition-colors flex items-center justify-center space-x-1.5"
+                      className="w-full mt-2 py-2.5 px-4 rounded-xl text-sm font-medium bg-stone-900 hover:bg-stone-800 text-white transition-colors flex items-center justify-center space-x-1.5"
                     >
                       <PlusCircle className="w-4 h-4" />
                       <span>Add Expense</span>
@@ -965,47 +1024,62 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Right Column: Settlements, Balances, Expenses */}
+              {/* Right Column: Settle Up, Balances, Expenses */}
               <div className="lg:col-span-7 space-y-6">
-                {/* Who Pays Whom */}
+                {/* Settle Up Section (Backend GET /api/groups/:id/settlements) */}
                 <div className="p-5 rounded-2xl border border-stone-200 bg-white shadow-2xs">
-                  <div className="flex items-center space-x-2 mb-3">
-                    <div className="p-1 rounded-lg bg-stone-100 text-stone-800 border border-stone-200">
-                      <HandCoins className="w-4 h-4" />
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center space-x-2">
+                      <div className="p-1 rounded-lg bg-stone-100 text-stone-800 border border-stone-200">
+                        <HandCoins className="w-4 h-4" />
+                      </div>
+                      <h3 className="font-semibold text-stone-900 text-sm">Settle Up</h3>
                     </div>
-                    <h3 className="font-semibold text-stone-900 text-sm">Who Pays Whom</h3>
+                    <span className="text-[11px] font-medium text-stone-400">
+                      {settlementData.payments.length === 0
+                        ? '0 payments left'
+                        : `${settlementData.payments.length} payment${settlementData.payments.length > 1 ? 's' : ''}`}
+                    </span>
                   </div>
 
-                  {expenses.length === 0 ? (
-                    <p className="text-xs text-stone-400 py-3 text-center">
-                      Add expenses to calculate settlements.
-                    </p>
-                  ) : settlements.length === 0 ? (
-                    <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center justify-center space-x-1.5">
+                  {settlementData.payments.length === 0 ? (
+                    <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center justify-center space-x-1.5">
                       <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      <span>All settled up! Nobody owes any money.</span>
+                      <span className="font-medium">All settled! There is nothing left to pay.</span>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {settlements.map((s, idx) => (
-                        <div
-                          key={idx}
-                          className="p-2.5 rounded-xl bg-stone-50 border border-stone-200 flex items-center justify-between text-xs"
-                        >
-                          <div className="flex items-center space-x-1.5">
-                            <span className="font-semibold text-stone-900 bg-white px-2 py-0.5 rounded border border-stone-200">
-                              {s.from}
-                            </span>
-                            <ArrowRight className="w-3 h-3 text-stone-400" />
-                            <span className="font-semibold text-stone-900 bg-white px-2 py-0.5 rounded border border-stone-200">
-                              {s.to}
-                            </span>
+                    <div className="space-y-2.5">
+                      {settlementData.payments.map((p) => {
+                        const key = `${p.from}->${p.to}`
+                        const isPaying = payingKey === key
+                        return (
+                          <div
+                            key={key}
+                            className="p-3 rounded-xl bg-stone-50 border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                          >
+                            <p className="text-xs sm:text-sm text-stone-700">
+                              <strong className="font-bold text-stone-900">{p.from}</strong> pays{' '}
+                              <strong className="font-bold text-stone-900">{p.to}</strong>{' '}
+                              <span className="font-bold font-mono text-stone-900 bg-white px-2 py-0.5 rounded border border-stone-200 ml-1">
+                                ₹{formatMoney(p.amount)}
+                              </span>
+                            </p>
+                            <button
+                              type="button"
+                              disabled={isPaying}
+                              onClick={() => handleMarkAsPaid(p)}
+                              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors flex items-center justify-center space-x-1 shrink-0 disabled:opacity-50"
+                            >
+                              {isPaying ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5" />
+                              )}
+                              <span>Mark as paid</span>
+                            </button>
                           </div>
-                          <span className="font-bold font-mono text-stone-900 bg-white px-2 py-0.5 rounded border border-stone-200">
-                            ₹{s.amount.toFixed(2)}
-                          </span>
-                        </div>
-                      ))}
+                        )
+                      })}
                     </div>
                   )}
                 </div>
@@ -1018,52 +1092,56 @@ export default function App() {
                       <h3 className="font-semibold text-stone-900 text-sm">Balance Breakdown</h3>
                     </div>
                     <span className="text-xs text-stone-500">
-                      Equal share: <strong className="text-stone-900">₹{equalShare.toFixed(2)}</strong>
+                      Equal share: <strong className="text-stone-900">₹{formatMoney(settlementData.sharePerPerson)}</strong>
                     </span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    {balances.map((b) => (
-                      <div
-                        key={b.name}
-                        className={`p-3 rounded-xl border ${
-                          b.status === 'owed'
-                            ? 'bg-emerald-50/70 border-emerald-200'
-                            : b.status === 'owes'
-                            ? 'bg-rose-50/70 border-rose-200'
-                            : 'bg-stone-50 border-stone-200'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="font-bold text-xs text-stone-900">{b.name}</span>
-                          {b.status === 'owed' && (
-                            <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded-full flex items-center">
-                              <ArrowUpRight className="w-3 h-3 mr-0.5" /> owed
-                            </span>
-                          )}
-                          {b.status === 'owes' && (
-                            <span className="text-[10px] font-semibold text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded-full flex items-center">
-                              <ArrowDownRight className="w-3 h-3 mr-0.5" /> owes
-                            </span>
-                          )}
-                          {b.status === 'settled' && (
-                            <span className="text-[10px] font-medium text-stone-600 bg-stone-200 px-1.5 py-0.5 rounded-full">
-                              settled
-                            </span>
-                          )}
+                    {settlementData.balances.map((b) => {
+                      const status = b.balance > 0.01 ? 'owed' : b.balance < -0.01 ? 'owes' : 'settled'
+                      const diff = Math.abs(b.balance)
+                      return (
+                        <div
+                          key={b.name}
+                          className={`p-3 rounded-xl border ${
+                            status === 'owed'
+                              ? 'bg-emerald-50/70 border-emerald-200'
+                              : status === 'owes'
+                              ? 'bg-rose-50/70 border-rose-200'
+                              : 'bg-stone-50 border-stone-200'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between mb-1">
+                            <span className="font-bold text-xs text-stone-900">{b.name}</span>
+                            {status === 'owed' && (
+                              <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded-full flex items-center">
+                                <ArrowUpRight className="w-3 h-3 mr-0.5" /> owed
+                              </span>
+                            )}
+                            {status === 'owes' && (
+                              <span className="text-[10px] font-semibold text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded-full flex items-center">
+                                <ArrowDownRight className="w-3 h-3 mr-0.5" /> owes
+                              </span>
+                            )}
+                            {status === 'settled' && (
+                              <span className="text-[10px] font-medium text-stone-600 bg-stone-200 px-1.5 py-0.5 rounded-full">
+                                settled
+                              </span>
+                            )}
+                          </div>
+
+                          <p className="text-[11px] text-stone-500 mb-1">
+                            Paid: <span className="font-medium text-stone-700">₹{formatMoney(b.paid)}</span>
+                          </p>
+
+                          <p className="text-xs font-bold font-mono">
+                            {status === 'owed' && <span className="text-emerald-700">+₹{formatMoney(diff)}</span>}
+                            {status === 'owes' && <span className="text-rose-700">-₹{formatMoney(diff)}</span>}
+                            {status === 'settled' && <span className="text-stone-400">₹0</span>}
+                          </p>
                         </div>
-
-                        <p className="text-[11px] text-stone-500 mb-1">
-                          Paid: <span className="font-medium text-stone-700">₹{b.paid.toLocaleString()}</span>
-                        </p>
-
-                        <p className="text-xs font-bold font-mono">
-                          {b.status === 'owed' && <span className="text-emerald-700">+₹{b.diff.toFixed(2)}</span>}
-                          {b.status === 'owes' && <span className="text-rose-700">-₹{b.diff.toFixed(2)}</span>}
-                          {b.status === 'settled' && <span className="text-stone-400">₹0.00</span>}
-                        </p>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 </div>
 
@@ -1082,17 +1160,22 @@ export default function App() {
                   {expenses.length === 0 ? (
                     <p className="text-xs text-stone-400 py-6 text-center italic">No expenses added yet.</p>
                   ) : (
-                    <div className="divide-y divide-stone-100 max-h-[340px] overflow-y-auto">
+                    <div className="divide-y divide-stone-100 max-h-[360px] overflow-y-auto">
                       {expenses.map((exp) => {
                         const isEditing = editingExpenseId === exp._id
                         const formattedDate = exp.date
                           ? new Date(exp.date).toLocaleDateString([], { month: 'short', day: 'numeric' })
                           : 'Today'
+                        const customSplit =
+                          !exp.isSettlement &&
+                          Array.isArray(exp.splitAmong) &&
+                          exp.splitAmong.length > 0 &&
+                          exp.splitAmong.length < groupMembers.length
 
                         return (
                           <div key={exp._id} className="py-2.5">
                             {isEditing ? (
-                              <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-200 space-y-2">
+                              <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-200 space-y-2.5">
                                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                                   <input
                                     type="text"
@@ -1118,6 +1201,26 @@ export default function App() {
                                     ))}
                                   </select>
                                 </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[11px] text-stone-500 mr-1">Split:</span>
+                                  {groupMembers.map((m) => {
+                                    const active = editSplitAmong.includes(m)
+                                    return (
+                                      <button
+                                        key={m}
+                                        type="button"
+                                        onClick={() => toggleSplitMember(m, editSplitAmong, setEditSplitAmong)}
+                                        className={`px-2 py-0.5 rounded text-[11px] border ${
+                                          active
+                                            ? 'bg-stone-900 text-white border-stone-900'
+                                            : 'bg-white text-stone-500 border-stone-200'
+                                        }`}
+                                      >
+                                        {m}
+                                      </button>
+                                    )
+                                  })}
+                                </div>
                                 <div className="flex justify-end space-x-2">
                                   <button
                                     onClick={() => setEditingExpenseId(null)}
@@ -1135,10 +1238,22 @@ export default function App() {
                                 </div>
                               </div>
                             ) : (
-                              <div className="flex items-center justify-between">
-                                <div>
-                                  <p className="text-sm font-medium text-stone-900">{exp.description}</p>
-                                  <p className="text-xs text-stone-500 flex items-center space-x-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <p className="text-sm font-medium text-stone-900 truncate">{exp.description}</p>
+                                    {exp.isSettlement && (
+                                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                                        Paid
+                                      </span>
+                                    )}
+                                    {customSplit && (
+                                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                                        Split: {exp.splitAmong.join(', ')}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-xs text-stone-500 flex items-center space-x-1 mt-0.5">
                                     <span>
                                       Paid by <strong className="font-semibold text-stone-700">{exp.paidBy}</strong>
                                     </span>
@@ -1150,25 +1265,32 @@ export default function App() {
                                   </p>
                                 </div>
 
-                                <div className="flex items-center space-x-2">
-                                  <span className="text-sm font-bold text-stone-900 font-mono">
-                                    ₹{Number(exp.amount).toLocaleString()}
+                                <div className="flex items-center space-x-1.5 shrink-0">
+                                  <span className="text-sm font-bold text-stone-900 font-mono mr-1">
+                                    ₹{formatMoney(exp.amount)}
                                   </span>
-                                  <button
-                                    onClick={() => {
-                                      setEditingExpenseId(exp._id)
-                                      setEditDesc(exp.description)
-                                      setEditAmount(exp.amount)
-                                      setEditPaidBy(exp.paidBy)
-                                    }}
-                                    title="Edit Expense"
-                                    className="text-stone-400 hover:text-stone-800 p-1"
-                                  >
-                                    <Pencil className="w-3.5 h-3.5" />
-                                  </button>
+                                  {!exp.isSettlement && (
+                                    <button
+                                      onClick={() => {
+                                        setEditingExpenseId(exp._id)
+                                        setEditDesc(exp.description)
+                                        setEditAmount(exp.amount)
+                                        setEditPaidBy(exp.paidBy)
+                                        setEditSplitAmong(
+                                          Array.isArray(exp.splitAmong) && exp.splitAmong.length > 0
+                                            ? exp.splitAmong
+                                            : groupMembers
+                                        )
+                                      }}
+                                      title="Edit Expense"
+                                      className="text-stone-400 hover:text-stone-800 p-1"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
                                   <button
                                     onClick={() => handleDeleteExpense(exp._id)}
-                                    title="Delete Expense"
+                                    title={exp.isSettlement ? 'Undo Settlement' : 'Delete Expense'}
                                     className="text-stone-400 hover:text-rose-600 p-1"
                                   >
                                     <Trash2 className="w-4 h-4" />

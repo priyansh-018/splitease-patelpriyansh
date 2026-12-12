@@ -17,7 +17,22 @@ const app = express()
 const PORT = process.env.PORT || 5000
 
 // Middleware
-app.use(cors())
+const allowedOrigins = process.env.CLIENT_URL
+  ? process.env.CLIENT_URL.split(',').map((url) => url.trim().replace(/\/+$/, '')).filter(Boolean)
+  : ['http://localhost:5173', 'http://127.0.0.1:5173']
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true)
+      const normalized = origin.replace(/\/+$/, '')
+      if (allowedOrigins.includes(normalized)) {
+        return callback(null, true)
+      }
+      return callback(new Error('Not allowed by CORS'))
+    },
+  })
+)
 app.use(express.json())
 
 // Health check
