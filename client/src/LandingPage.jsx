@@ -244,9 +244,10 @@ export default function LandingPage({ onOpenAuth }) {
 
           <div className="relative z-10 max-w-2xl mx-auto text-center">
             <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.65, ease: SILK_EASE, delay: 0.08 }}
+              initial={{ opacity: 0, y: 14 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: false, amount: 'some' }}
+              transition={{ duration: 0.65, ease: SILK_EASE, delay: 0.06 }}
               className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/25 text-emerald-300 text-[11px] font-semibold mb-5"
             >
               <Sparkles className="w-3 h-3" />
@@ -254,27 +255,30 @@ export default function LandingPage({ onOpenAuth }) {
             </motion.div>
 
             <motion.h1
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.75, ease: SILK_EASE, delay: 0.14 }}
+              initial={{ opacity: 0, y: 22 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: false, amount: 'some' }}
+              transition={{ duration: 0.75, ease: SILK_EASE, delay: 0.12 }}
               className="text-3xl sm:text-5xl md:text-6xl font-bold tracking-tight leading-[1.08]"
             >
               Split every bill where your friends are
             </motion.h1>
 
             <motion.p
-              initial={{ opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.75, ease: SILK_EASE, delay: 0.22 }}
+              initial={{ opacity: 0, y: 18 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: false, amount: 'some' }}
+              transition={{ duration: 0.75, ease: SILK_EASE, delay: 0.18 }}
               className="mt-4 text-sm sm:text-base text-neutral-400 max-w-lg mx-auto leading-relaxed"
             >
               Create private groups for trips, hostels, and shared flats. Log expenses in seconds and settle every debt with minimum payments.
             </motion.p>
 
             <motion.div
-              initial={{ opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.75, ease: SILK_EASE, delay: 0.3 }}
+              initial={{ opacity: 0, y: 18 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: false, amount: 'some' }}
+              transition={{ duration: 0.75, ease: SILK_EASE, delay: 0.24 }}
               className="mt-7 flex flex-wrap items-center justify-center gap-3"
             >
               <motion.button
@@ -304,8 +308,9 @@ export default function LandingPage({ onOpenAuth }) {
           <motion.div
             style={{ y: mockupY, scale: mockupScale, opacity: mockupOpacity }}
             initial={{ opacity: 0, y: 36, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: 0.85, ease: SILK_EASE, delay: 0.36 }}
+            whileInView={{ opacity: 1, y: 0, scale: 1 }}
+            viewport={{ once: false, amount: 'some' }}
+            transition={{ duration: 0.85, ease: SILK_EASE, delay: 0.28 }}
             className="relative z-10 mt-10 sm:mt-12 max-w-4xl mx-auto dark-glass-card rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-2xl will-change-transform"
           >
             <AnimatePresence mode="wait">
@@ -407,7 +412,7 @@ export default function LandingPage({ onOpenAuth }) {
           variants={silkReveal}
           initial="hidden"
           whileInView="visible"
-          viewport={{ once: true, amount: 0.25 }}
+          viewport={{ once: false, amount: 0.14 }}
           className="text-center max-w-2xl mx-auto mb-12"
         >
           <span className="inline-block px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold mb-3">
@@ -424,7 +429,7 @@ export default function LandingPage({ onOpenAuth }) {
             custom={0.05}
             initial="hidden"
             whileInView="visible"
-            viewport={{ once: true, amount: 0.25 }}
+            viewport={{ once: false, amount: 0.14 }}
             className="lg:col-span-5 space-y-4"
           >
             <span className="inline-block px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-semibold">
@@ -454,7 +459,7 @@ export default function LandingPage({ onOpenAuth }) {
             custom={0.12}
             initial="hidden"
             whileInView="visible"
-            viewport={{ once: true, amount: 0.25 }}
+            viewport={{ once: false, amount: 0.14 }}
             className="lg:col-span-7 bg-[#F4F5F7] rounded-[28px] p-6 sm:p-10 flex items-center justify-center min-h-[320px]"
           >
             <motion.div
@@ -553,7 +558,7 @@ export default function LandingPage({ onOpenAuth }) {
             variants={silkReveal}
             initial="hidden"
             whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
+            viewport={{ once: false, amount: 0.14 }}
             className="lg:col-span-5 flex flex-col justify-center space-y-2"
           >
             {FEATURE_TABS.map((tab) => {
@@ -586,7 +591,7 @@ export default function LandingPage({ onOpenAuth }) {
             custom={0.1}
             initial="hidden"
             whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
+            viewport={{ once: false, amount: 0.14 }}
             className="lg:col-span-7 bg-[#F4F5F7] rounded-[28px] p-6 sm:p-8 flex flex-col justify-between min-h-[360px]"
           >
             <AnimatePresence mode="wait">
@@ -793,7 +798,7 @@ export default function LandingPage({ onOpenAuth }) {
           variants={silkReveal}
           initial="hidden"
           whileInView="visible"
-          viewport={{ once: true, amount: 0.2 }}
+          viewport={{ once: false, amount: 0.14 }}
           className="text-center max-w-xl mx-auto mb-10"
         >
           <h2 className="text-3xl sm:text-4xl font-bold tracking-tight">
@@ -807,7 +812,7 @@ export default function LandingPage({ onOpenAuth }) {
             custom={0.04}
             initial="hidden"
             whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
+            viewport={{ once: false, amount: 0.14 }}
             whileHover={{ y: -5 }}
             transition={SILK_SPRING}
             className="bg-[#F4F5F7] rounded-[28px] p-6 sm:p-8 flex flex-col justify-between overflow-hidden min-h-[340px]"
@@ -861,7 +866,7 @@ export default function LandingPage({ onOpenAuth }) {
             custom={0.12}
             initial="hidden"
             whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
+            viewport={{ once: false, amount: 0.14 }}
             whileHover={{ y: -5 }}
             transition={SILK_SPRING}
             className="bg-[#F4F5F7] rounded-[28px] p-6 sm:p-8 flex flex-col justify-between min-h-[340px]"
@@ -886,7 +891,7 @@ export default function LandingPage({ onOpenAuth }) {
               custom={0.2}
               initial="hidden"
               whileInView="visible"
-              viewport={{ once: true, amount: 0.25 }}
+              viewport={{ once: false, amount: 0.14 }}
               className="mt-6 bg-white rounded-2xl p-4 shadow-md border border-black/5 space-y-2 text-xs"
             >
               <div className="flex items-center justify-between pb-2 border-b border-neutral-100">
@@ -912,7 +917,7 @@ export default function LandingPage({ onOpenAuth }) {
           variants={silkReveal}
           initial="hidden"
           whileInView="visible"
-          viewport={{ once: true, amount: 0.15 }}
+          viewport={{ once: false, amount: 'some' }}
           className="obsidian-glow rounded-[28px] sm:rounded-[36px] text-white px-5 sm:px-10 py-12 sm:py-16 border border-white/10"
         >
           <div className="text-center max-w-xl mx-auto mb-10">
@@ -928,7 +933,7 @@ export default function LandingPage({ onOpenAuth }) {
             variants={silkList}
             initial="hidden"
             whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
+            viewport={{ once: false, amount: 0.14 }}
             className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-10"
           >
             {[
