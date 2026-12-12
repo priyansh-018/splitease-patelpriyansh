@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion, AnimatePresence, MotionConfig } from 'framer-motion'
 import {
   Wallet,
   Users,
@@ -29,6 +29,7 @@ import {
   Copy
 } from 'lucide-react'
 import LandingPage from './LandingPage'
+import { SILK_EASE, SILK_SPRING, silkList, silkItem, useSmoothScroll } from './motion'
 
 const rawApiUrl = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/+$/, '')
 const API_BASE = rawApiUrl.endsWith('/api') ? rawApiUrl : `${rawApiUrl}/api`
@@ -88,6 +89,8 @@ function launchConfetti() {
 }
 
 export default function App() {
+  useSmoothScroll()
+
   // --- Auth & View State ---
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY) || '')
   const [user, setUser] = useState(null)
@@ -559,24 +562,27 @@ export default function App() {
   if (!user) {
     if (loggedOutView === 'landing') {
       return (
-        <LandingPage
-          onOpenAuth={(mode) => {
-            setAuthMode(mode)
-            setLoggedOutView('auth')
-            setError('')
-          }}
-        />
+        <MotionConfig reducedMotion="user">
+          <LandingPage
+            onOpenAuth={(mode) => {
+              setAuthMode(mode)
+              setLoggedOutView('auth')
+              setError('')
+            }}
+          />
+        </MotionConfig>
       )
     }
 
     return (
-      <div className="min-h-screen bg-[#F4F5F7] text-[#090A0C] flex flex-col justify-center items-center px-4 py-10">
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-          className="w-full max-w-md"
-        >
+      <MotionConfig reducedMotion="user">
+        <div className="min-h-screen bg-[#F4F5F7] text-[#090A0C] flex flex-col justify-center items-center px-4 py-10">
+          <motion.div
+            initial={{ opacity: 0, y: 20, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.65, ease: SILK_EASE }}
+            className="w-full max-w-md"
+          >
           <div className="flex items-center justify-between mb-6">
             <button
               type="button"
@@ -700,10 +706,12 @@ export default function App() {
           </div>
         </motion.div>
       </div>
+      </MotionConfig>
     )
   }
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="min-h-screen bg-[#F4F5F7] text-[#090A0C] pb-16">
       {/* Frosted-Glass Sticky Navbar */}
       <header className="border-b border-black/5 bg-white/80 backdrop-blur-xl sticky top-0 z-30">
@@ -906,15 +914,19 @@ export default function App() {
                         </p>
                       </div>
                     ) : (
-                      <div className="space-y-3">
-                        {groups.map((group, idx) => (
+                      <motion.div
+                        variants={silkList}
+                        initial="hidden"
+                        animate="visible"
+                        className="space-y-3"
+                      >
+                        {groups.map((group) => (
                           <motion.div
                             key={group._id}
-                            initial={{ opacity: 0, y: 16, scale: 0.96 }}
-                            animate={{ opacity: 1, y: 0, scale: 1 }}
-                            transition={{ type: 'spring', stiffness: 260, damping: 24, delay: idx * 0.05 }}
-                            whileHover={{ y: -2 }}
-                            className="p-4 rounded-2xl border border-black/5 bg-[#F4F5F7] hover:bg-white hover:shadow-md transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                            variants={silkItem}
+                            whileHover={{ y: -3 }}
+                            transition={SILK_SPRING}
+                            className="p-4 rounded-2xl border border-black/5 bg-[#F4F5F7] hover:bg-white hover:shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                           >
                             <div>
                               <h4 className="font-bold text-sm text-[#090A0C]">{group.name}</h4>
@@ -951,7 +963,7 @@ export default function App() {
                             </div>
                           </motion.div>
                         ))}
-                      </div>
+                      </motion.div>
                     )}
                   </div>
                 </div>
@@ -1539,5 +1551,6 @@ export default function App() {
         </AnimatePresence>
       </main>
     </div>
+    </MotionConfig>
   )
 }

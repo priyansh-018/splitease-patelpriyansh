@@ -1,5 +1,13 @@
 import React, { useState, useRef } from 'react'
-import { motion, AnimatePresence, useScroll, useTransform, useSpring } from 'framer-motion'
+import {
+  motion,
+  AnimatePresence,
+  useScroll,
+  useTransform,
+  useSpring,
+  useMotionValue,
+  useMotionTemplate,
+} from 'framer-motion'
 import {
   Wallet,
   ArrowRight,
@@ -14,6 +22,7 @@ import {
   Sparkles,
   Lock
 } from 'lucide-react'
+import { SILK_EASE, SILK_SPRING, SCROLL_SPRING, silkReveal, silkList, silkItem } from './motion'
 
 const SCENARIO_MODES = {
   trip: {
@@ -59,23 +68,6 @@ const FEATURE_TABS = [
   },
 ]
 
-const popSpring = {
-  type: 'spring',
-  stiffness: 240,
-  damping: 22,
-  mass: 0.9,
-}
-
-const popVariants = {
-  hidden: { opacity: 0, y: 40, scale: 0.92 },
-  visible: (delay = 0) => ({
-    opacity: 1,
-    y: 0,
-    scale: 1,
-    transition: { ...popSpring, delay },
-  }),
-}
-
 const fmt = (n) => {
   const num = Math.round((Number(n) + Number.EPSILON) * 100) / 100
   return Number.isInteger(num) ? num.toLocaleString() : num.toFixed(2)
@@ -89,26 +81,51 @@ export default function LandingPage({ onOpenAuth }) {
   const [customIncluded, setCustomIncluded] = useState(['Aman', 'Riya'])
   const [copiedDemo, setCopiedDemo] = useState(false)
 
-  // Scroll-linked animations
-  const heroRef = useRef(null)
-  const cardsRef = useRef(null)
-  const { scrollYProgress } = useScroll()
-  const scaleX = useSpring(scrollYProgress, { stiffness: 200, damping: 30, restDelta: 0.001 })
+  // Cursor-following emerald spotlight inside hero
+  const mouseX = useMotionValue(280)
+  const mouseY = useMotionValue(160)
+  const spotX = useSpring(mouseX, { stiffness: 120, damping: 28 })
+  const spotY = useSpring(mouseY, { stiffness: 120, damping: 28 })
+  const spotlightBg = useMotionTemplate`radial-gradient(520px circle at ${spotX}px ${spotY}px, rgba(16, 185, 129, 0.16), transparent 70%)`
 
-  const { scrollYProgress: heroScroll } = useScroll({
+  const handleHeroMove = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    mouseX.set(e.clientX - rect.left)
+    mouseY.set(e.clientY - rect.top)
+  }
+
+  // Smooth spring-damped scroll progress & parallax
+  const heroRef = useRef(null)
+  const settleRef = useRef(null)
+  const cardsRef = useRef(null)
+
+  const { scrollYProgress } = useScroll()
+  const scaleX = useSpring(scrollYProgress, SCROLL_SPRING)
+
+  const { scrollYProgress: rawHeroScroll } = useScroll({
     target: heroRef,
     offset: ['start start', 'end start'],
   })
-  const mockupY = useTransform(heroScroll, [0, 1], [0, -45])
+  const heroScroll = useSpring(rawHeroScroll, SCROLL_SPRING)
+  const mockupY = useTransform(heroScroll, [0, 1], [0, -56])
   const mockupScale = useTransform(heroScroll, [0, 1], [1, 0.94])
+  const mockupOpacity = useTransform(heroScroll, [0, 0.9], [1, 0.72])
 
-  const { scrollYProgress: bentoScroll } = useScroll({
+  const { scrollYProgress: rawSettleScroll } = useScroll({
+    target: settleRef,
+    offset: ['start end', 'end start'],
+  })
+  const settleScroll = useSpring(rawSettleScroll, SCROLL_SPRING)
+  const settleCardY = useTransform(settleScroll, [0, 0.5, 1], [28, 0, -24])
+
+  const { scrollYProgress: rawBentoScroll } = useScroll({
     target: cardsRef,
     offset: ['start end', 'end start'],
   })
-  const cardLeftRotate = useTransform(bentoScroll, [0, 0.5, 1], [-12, -5, -2])
-  const cardRightRotate = useTransform(bentoScroll, [0, 0.5, 1], [10, 4, 1])
-  const cardFloatY = useTransform(bentoScroll, [0, 1], [24, -14])
+  const bentoScroll = useSpring(rawBentoScroll, SCROLL_SPRING)
+  const cardLeftRotate = useTransform(bentoScroll, [0, 0.5, 1], [-11, -5, -2])
+  const cardRightRotate = useTransform(bentoScroll, [0, 0.5, 1], [9, 4, 1])
+  const cardFloatY = useTransform(bentoScroll, [0, 1], [22, -16])
 
   const scenario = SCENARIO_MODES[floatingMode]
   const scenarioTotal = scenario.expenses.reduce((s, e) => s + e.amount, 0)
@@ -143,27 +160,44 @@ export default function LandingPage({ onOpenAuth }) {
     }
   }
 
+  const scrollToSection = (id) => {
+    const el = document.getElementById(id)
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
   return (
     <div className="min-h-screen bg-white text-[#090A0C] overflow-x-clip">
       {/* Top Scroll Progress Bar */}
       <motion.div
         style={{ scaleX }}
-        className="fixed top-0 left-0 right-0 h-[2.5px] bg-emerald-500 origin-left z-50"
+        className="fixed top-0 left-0 right-0 h-[2.5px] bg-emerald-500 origin-left z-50 will-change-transform"
       />
 
       {/* Sticky Frosted-Glass Navbar */}
       <header className="sticky top-0 z-40 bg-white/80 backdrop-blur-xl border-b border-black/5">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <nav className="hidden md:flex items-center space-x-6 text-xs font-medium text-neutral-600">
-            <a href="#settle-stage" className="hover:text-[#090A0C] transition-colors">
+            <button
+              type="button"
+              onClick={() => scrollToSection('settle-stage')}
+              className="hover:text-[#090A0C] transition-colors"
+            >
               Settle Up
-            </a>
-            <a href="#features" className="hover:text-[#090A0C] transition-colors">
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection('features')}
+              className="hover:text-[#090A0C] transition-colors"
+            >
               Features
-            </a>
-            <a href="#how-it-works" className="hover:text-[#090A0C] transition-colors">
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection('how-it-works')}
+              className="hover:text-[#090A0C] transition-colors"
+            >
               How it works
-            </a>
+            </button>
           </nav>
 
           <a href="#" className="flex items-center space-x-2">
@@ -181,10 +215,11 @@ export default function LandingPage({ onOpenAuth }) {
               Log in
             </button>
             <motion.button
-              whileHover={{ scale: 1.04 }}
-              whileTap={{ scale: 0.96 }}
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.97 }}
+              transition={SILK_SPRING}
               onClick={() => onOpenAuth('register')}
-              className="px-4 py-2 rounded-full text-xs font-semibold bg-[#090A0C] hover:bg-neutral-800 text-white transition-colors shadow-xs"
+              className="px-4 py-2 rounded-full text-xs font-semibold bg-[#090A0C] hover:bg-neutral-800 text-white shadow-xs"
             >
               Sign up
             </motion.button>
@@ -192,19 +227,26 @@ export default function LandingPage({ onOpenAuth }) {
         </div>
       </header>
 
-      {/* Section 1: Obsidian Dark Hero + Scroll-Linked Dashboard Preview */}
+      {/* Section 1: Obsidian Dark Hero + Smooth Scroll-Linked Dashboard Preview */}
       <section ref={heroRef} className="max-w-6xl mx-auto px-3 sm:px-6 pt-4 pb-12">
         <motion.div
-          initial={{ opacity: 0, y: 24, scale: 0.97 }}
+          onMouseMove={handleHeroMove}
+          initial={{ opacity: 0, y: 20, scale: 0.985 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={popSpring}
+          transition={{ duration: 0.8, ease: SILK_EASE }}
           className="obsidian-glow rounded-[28px] sm:rounded-[36px] text-white px-5 sm:px-10 pt-12 sm:pt-16 pb-8 sm:pb-12 relative overflow-hidden border border-white/10"
         >
-          <div className="max-w-2xl mx-auto text-center">
+          {/* Interactive Cursor Spotlight */}
+          <motion.div
+            style={{ background: spotlightBg }}
+            className="pointer-events-none absolute inset-0 z-0"
+          />
+
+          <div className="relative z-10 max-w-2xl mx-auto text-center">
             <motion.div
-              initial={{ opacity: 0, y: 12, scale: 0.9 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              transition={{ ...popSpring, delay: 0.08 }}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.65, ease: SILK_EASE, delay: 0.08 }}
               className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/25 text-emerald-300 text-[11px] font-semibold mb-5"
             >
               <Sparkles className="w-3 h-3" />
@@ -214,7 +256,7 @@ export default function LandingPage({ onOpenAuth }) {
             <motion.h1
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ ...popSpring, delay: 0.14 }}
+              transition={{ duration: 0.75, ease: SILK_EASE, delay: 0.14 }}
               className="text-3xl sm:text-5xl md:text-6xl font-bold tracking-tight leading-[1.08]"
             >
               Split every bill where your friends are
@@ -223,7 +265,7 @@ export default function LandingPage({ onOpenAuth }) {
             <motion.p
               initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ ...popSpring, delay: 0.2 }}
+              transition={{ duration: 0.75, ease: SILK_EASE, delay: 0.22 }}
               className="mt-4 text-sm sm:text-base text-neutral-400 max-w-lg mx-auto leading-relaxed"
             >
               Create private groups for trips, hostels, and shared flats. Log expenses in seconds and settle every debt with minimum payments.
@@ -232,128 +274,140 @@ export default function LandingPage({ onOpenAuth }) {
             <motion.div
               initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ ...popSpring, delay: 0.26 }}
+              transition={{ duration: 0.75, ease: SILK_EASE, delay: 0.3 }}
               className="mt-7 flex flex-wrap items-center justify-center gap-3"
             >
               <motion.button
-                whileHover={{ scale: 1.04, y: -2 }}
+                whileHover={{ scale: 1.03, y: -2 }}
                 whileTap={{ scale: 0.97 }}
+                transition={SILK_SPRING}
                 onClick={() => onOpenAuth('register')}
-                className="px-6 py-3 rounded-full text-xs sm:text-sm font-semibold bg-white text-[#090A0C] hover:bg-emerald-50 transition-colors flex items-center space-x-2"
+                className="px-6 py-3 rounded-full text-xs sm:text-sm font-semibold bg-white text-[#090A0C] hover:bg-emerald-50 flex items-center space-x-2"
               >
                 <span>Open SplitEasy account</span>
                 <ArrowRight className="w-4 h-4" />
               </motion.button>
-              <motion.a
-                whileHover={{ scale: 1.04 }}
+              <motion.button
+                whileHover={{ scale: 1.03 }}
                 whileTap={{ scale: 0.97 }}
-                href="#features"
-                className="px-6 py-3 rounded-full text-xs sm:text-sm font-semibold bg-white/10 hover:bg-white/15 text-white border border-white/15 transition-colors"
+                transition={SILK_SPRING}
+                type="button"
+                onClick={() => scrollToSection('features')}
+                className="px-6 py-3 rounded-full text-xs sm:text-sm font-semibold bg-white/10 hover:bg-white/15 text-white border border-white/15"
               >
                 Explore live preview
-              </motion.a>
+              </motion.button>
             </motion.div>
           </div>
 
-          {/* Embedded Translucent Dark Dashboard Mockup (Scroll-Linked Motion) */}
+          {/* Embedded Translucent Dark Dashboard Mockup (Spring-smoothed scroll parallax) */}
           <motion.div
-            style={{ y: mockupY, scale: mockupScale }}
-            initial={{ opacity: 0, y: 40, scale: 0.93 }}
+            style={{ y: mockupY, scale: mockupScale, opacity: mockupOpacity }}
+            initial={{ opacity: 0, y: 36, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ ...popSpring, delay: 0.34 }}
-            className="mt-10 sm:mt-12 max-w-4xl mx-auto dark-glass-card rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-2xl"
+            transition={{ duration: 0.85, ease: SILK_EASE, delay: 0.36 }}
+            className="relative z-10 mt-10 sm:mt-12 max-w-4xl mx-auto dark-glass-card rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-2xl will-change-transform"
           >
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
-              <div className="md:col-span-4 rounded-2xl bg-black/40 border border-white/10 p-4 flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center justify-between text-xs text-neutral-400 mb-3">
-                    <span className="font-semibold text-white">Active Group</span>
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-semibold">
-                      {scenario.members.length} members
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={floatingMode}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.3, ease: SILK_EASE }}
+                className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch"
+              >
+                <div className="md:col-span-4 rounded-2xl bg-black/40 border border-white/10 p-4 flex flex-col justify-between">
+                  <div>
+                    <div className="flex items-center justify-between text-xs text-neutral-400 mb-3">
+                      <span className="font-semibold text-white">Active Group</span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-semibold">
+                        {scenario.members.length} members
+                      </span>
+                    </div>
+                    <p className="text-lg font-bold text-white">{scenario.groupName}</p>
+                    <div className="flex flex-wrap gap-1.5 mt-3">
+                      {scenario.members.map((m) => (
+                        <span
+                          key={m}
+                          className="text-[11px] px-2 py-0.5 rounded-lg bg-white/10 text-neutral-200 border border-white/10"
+                        >
+                          {m}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="mt-5 pt-3 border-t border-white/10 flex items-center justify-between text-xs">
+                    <span className="text-neutral-400">Share / person</span>
+                    <span className="font-mono font-bold text-emerald-400">₹{fmt(scenarioShare)}</span>
+                  </div>
+                </div>
+
+                <div className="md:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="rounded-2xl bg-black/40 border border-white/10 p-4 flex flex-col justify-between">
+                    <div className="flex items-center justify-between text-xs text-neutral-400">
+                      <span>Total Group Spend</span>
+                      <span className="text-emerald-400 font-semibold">Synced</span>
+                    </div>
+                    <div className="my-3">
+                      <p className="text-3xl font-bold font-mono text-white">₹{fmt(scenarioTotal)}</p>
+                      <p className="text-[11px] text-neutral-400 mt-1">
+                        Across {scenario.expenses.length} logged bills
+                      </p>
+                    </div>
+                    <div className="space-y-1.5">
+                      {scenario.expenses.map((exp) => (
+                        <div
+                          key={exp.title}
+                          className="flex items-center justify-between text-xs py-1.5 px-2.5 rounded-lg bg-white/5 border border-white/5"
+                        >
+                          <span className="text-neutral-300 truncate">{exp.title}</span>
+                          <span className="font-mono text-white font-semibold ml-2">₹{fmt(exp.amount)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl bg-gradient-to-br from-emerald-500/20 to-black/40 border border-emerald-400/20 p-4 flex flex-col justify-between">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-emerald-300">Instant Settle Up</span>
+                      <HandCoins className="w-4 h-4 text-emerald-400" />
+                    </div>
+                    <div className="space-y-2 my-3">
+                      <div className="p-2.5 rounded-xl bg-black/50 border border-white/10 flex items-center justify-between text-xs">
+                        <span className="text-neutral-200">
+                          <strong>{scenario.members[2]}</strong> → <strong>{scenario.members[0]}</strong>
+                        </span>
+                        <span className="font-mono font-bold text-emerald-400">₹{fmt(scenarioShare)}</span>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-black/50 border border-white/10 flex items-center justify-between text-xs">
+                        <span className="text-neutral-200">
+                          <strong>{scenario.members[1]}</strong> → <strong>{scenario.members[0]}</strong>
+                        </span>
+                        <span className="font-mono font-bold text-emerald-400">
+                          ₹{fmt(scenarioShare - scenario.expenses[1].amount)}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="text-[11px] text-neutral-400">
+                      Max {scenario.members.length - 1} transfers to reach zero debt
                     </span>
                   </div>
-                  <p className="text-lg font-bold text-white">{scenario.groupName}</p>
-                  <div className="flex flex-wrap gap-1.5 mt-3">
-                    {scenario.members.map((m) => (
-                      <span
-                        key={m}
-                        className="text-[11px] px-2 py-0.5 rounded-lg bg-white/10 text-neutral-200 border border-white/10"
-                      >
-                        {m}
-                      </span>
-                    ))}
-                  </div>
                 </div>
-
-                <div className="mt-5 pt-3 border-t border-white/10 flex items-center justify-between text-xs">
-                  <span className="text-neutral-400">Share / person</span>
-                  <span className="font-mono font-bold text-emerald-400">₹{fmt(scenarioShare)}</span>
-                </div>
-              </div>
-
-              <div className="md:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="rounded-2xl bg-black/40 border border-white/10 p-4 flex flex-col justify-between">
-                  <div className="flex items-center justify-between text-xs text-neutral-400">
-                    <span>Total Group Spend</span>
-                    <span className="text-emerald-400 font-semibold">Synced</span>
-                  </div>
-                  <div className="my-3">
-                    <p className="text-3xl font-bold font-mono text-white">₹{fmt(scenarioTotal)}</p>
-                    <p className="text-[11px] text-neutral-400 mt-1">
-                      Across {scenario.expenses.length} logged bills
-                    </p>
-                  </div>
-                  <div className="space-y-1.5">
-                    {scenario.expenses.map((exp) => (
-                      <div
-                        key={exp.title}
-                        className="flex items-center justify-between text-xs py-1.5 px-2.5 rounded-lg bg-white/5 border border-white/5"
-                      >
-                        <span className="text-neutral-300 truncate">{exp.title}</span>
-                        <span className="font-mono text-white font-semibold ml-2">₹{fmt(exp.amount)}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="rounded-2xl bg-gradient-to-br from-emerald-500/20 to-black/40 border border-emerald-400/20 p-4 flex flex-col justify-between">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-emerald-300">Instant Settle Up</span>
-                    <HandCoins className="w-4 h-4 text-emerald-400" />
-                  </div>
-                  <div className="space-y-2 my-3">
-                    <div className="p-2.5 rounded-xl bg-black/50 border border-white/10 flex items-center justify-between text-xs">
-                      <span className="text-neutral-200">
-                        <strong>{scenario.members[2]}</strong> → <strong>{scenario.members[0]}</strong>
-                      </span>
-                      <span className="font-mono font-bold text-emerald-400">₹{fmt(scenarioShare)}</span>
-                    </div>
-                    <div className="p-2.5 rounded-xl bg-black/50 border border-white/10 flex items-center justify-between text-xs">
-                      <span className="text-neutral-200">
-                        <strong>{scenario.members[1]}</strong> → <strong>{scenario.members[0]}</strong>
-                      </span>
-                      <span className="font-mono font-bold text-emerald-400">
-                        ₹{fmt(scenarioShare - scenario.expenses[1].amount)}
-                      </span>
-                    </div>
-                  </div>
-                  <span className="text-[11px] text-neutral-400">
-                    Max {scenario.members.length - 1} transfers to reach zero debt
-                  </span>
-                </div>
-              </div>
-            </div>
+              </motion.div>
+            </AnimatePresence>
           </motion.div>
         </motion.div>
       </section>
 
-      {/* Section 2: Light "Daily Splits" + Pop-Up "Settle Payment" Stage */}
-      <section id="settle-stage" className="max-w-6xl mx-auto px-4 sm:px-6 py-14 sm:py-20">
+      {/* Section 2: Light "Daily Splits" + Silky Scroll-Gliding "Settle Payment" Stage */}
+      <section ref={settleRef} id="settle-stage" className="max-w-6xl mx-auto px-4 sm:px-6 py-14 sm:py-20">
         <motion.div
-          variants={popVariants}
+          variants={silkReveal}
           initial="hidden"
           whileInView="visible"
-          viewport={{ once: true, amount: 0.2 }}
+          viewport={{ once: true, amount: 0.25 }}
           className="text-center max-w-2xl mx-auto mb-12"
         >
           <span className="inline-block px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold mb-3">
@@ -366,11 +420,11 @@ export default function LandingPage({ onOpenAuth }) {
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
           <motion.div
-            variants={popVariants}
+            variants={silkReveal}
             custom={0.05}
             initial="hidden"
             whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
+            viewport={{ once: true, amount: 0.25 }}
             className="lg:col-span-5 space-y-4"
           >
             <span className="inline-block px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-semibold">
@@ -383,40 +437,38 @@ export default function LandingPage({ onOpenAuth }) {
               Instead of friends paying five people back and forth, SplitEasy pairs the highest debtor with the highest creditor—and lets you mark each payment settled in one tap.
             </p>
             <motion.button
-              whileHover={{ scale: 1.04 }}
-              whileTap={{ scale: 0.96 }}
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.97 }}
+              transition={SILK_SPRING}
               onClick={() => onOpenAuth('register')}
-              className="px-5 py-2.5 rounded-full text-xs font-semibold bg-[#090A0C] text-white hover:bg-neutral-800 transition-colors inline-flex items-center space-x-2"
+              className="px-5 py-2.5 rounded-full text-xs font-semibold bg-[#090A0C] text-white hover:bg-neutral-800 inline-flex items-center space-x-2"
             >
               <span>Try it with your group</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </motion.button>
           </motion.div>
 
-          {/* Cool-gray stage with popping floating "Settle Payment" card */}
+          {/* Cool-gray stage with smooth parallax floating white card */}
           <motion.div
-            variants={popVariants}
-            custom={0.14}
+            variants={silkReveal}
+            custom={0.12}
             initial="hidden"
             whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
-            className="lg:col-span-7 bg-[#F4F5F7] rounded-[28px] p-6 sm:p-10 flex items-center justify-center min-h-[300px]"
+            viewport={{ once: true, amount: 0.25 }}
+            className="lg:col-span-7 bg-[#F4F5F7] rounded-[28px] p-6 sm:p-10 flex items-center justify-center min-h-[320px]"
           >
             <motion.div
-              initial={{ opacity: 0, y: 28, scale: 0.9 }}
-              whileInView={{ opacity: 1, y: 0, scale: 1 }}
-              viewport={{ once: true, amount: 0.3 }}
-              transition={{ ...popSpring, delay: 0.2 }}
-              className="w-full max-w-sm bg-white rounded-3xl p-6 shadow-xl shadow-black/5 border border-black/5"
+              style={{ y: settleCardY }}
+              className="w-full max-w-sm bg-white rounded-3xl p-6 shadow-xl shadow-black/5 border border-black/5 will-change-transform"
             >
               <AnimatePresence mode="wait">
                 {!confirmDemoPaid ? (
                   <motion.div
                     key="unpaid"
-                    initial={{ opacity: 0, scale: 0.94 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.94 }}
-                    transition={popSpring}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -8 }}
+                    transition={{ duration: 0.35, ease: SILK_EASE }}
                   >
                     <div className="flex items-center justify-between text-xs text-neutral-500 mb-4">
                       <span className="font-semibold text-[#090A0C]">Settle Payment</span>
@@ -448,10 +500,11 @@ export default function LandingPage({ onOpenAuth }) {
 
                     <motion.button
                       whileHover={{ scale: 1.02 }}
-                      whileTap={{ scale: 0.96 }}
+                      whileTap={{ scale: 0.97 }}
+                      transition={SILK_SPRING}
                       type="button"
                       onClick={() => setConfirmDemoPaid(true)}
-                      className="w-full py-3 rounded-full bg-[#090A0C] hover:bg-neutral-800 text-white text-xs font-semibold transition-colors"
+                      className="w-full py-3 rounded-full bg-[#090A0C] hover:bg-neutral-800 text-white text-xs font-semibold"
                     >
                       Mark as paid
                     </motion.button>
@@ -459,16 +512,16 @@ export default function LandingPage({ onOpenAuth }) {
                 ) : (
                   <motion.div
                     key="paid"
-                    initial={{ opacity: 0, scale: 0.88 }}
+                    initial={{ opacity: 0, scale: 0.94 }}
                     animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.88 }}
-                    transition={popSpring}
+                    exit={{ opacity: 0, scale: 0.94 }}
+                    transition={{ duration: 0.4, ease: SILK_EASE }}
                     className="text-center py-6"
                   >
                     <motion.div
-                      initial={{ scale: 0 }}
-                      animate={{ scale: 1 }}
-                      transition={{ ...popSpring, delay: 0.05 }}
+                      initial={{ scale: 0.5, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      transition={{ ...SILK_SPRING, delay: 0.05 }}
                       className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto mb-3"
                     >
                       <CheckCircle2 className="w-6 h-6" />
@@ -497,7 +550,7 @@ export default function LandingPage({ onOpenAuth }) {
       <section id="features" className="max-w-6xl mx-auto px-4 sm:px-6 py-12 sm:py-16">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
           <motion.div
-            variants={popVariants}
+            variants={silkReveal}
             initial="hidden"
             whileInView="visible"
             viewport={{ once: true, amount: 0.2 }}
@@ -517,7 +570,7 @@ export default function LandingPage({ onOpenAuth }) {
                   {active && (
                     <motion.div
                       layoutId="activeFeatureBg"
-                      transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+                      transition={SILK_SPRING}
                       className="absolute inset-0 rounded-2xl bg-[#F4F5F7] border border-black/5 -z-10"
                     />
                   )}
@@ -529,8 +582,8 @@ export default function LandingPage({ onOpenAuth }) {
           </motion.div>
 
           <motion.div
-            variants={popVariants}
-            custom={0.12}
+            variants={silkReveal}
+            custom={0.1}
             initial="hidden"
             whileInView="visible"
             viewport={{ once: true, amount: 0.2 }}
@@ -540,10 +593,10 @@ export default function LandingPage({ onOpenAuth }) {
               {activeFeature === 'settle' && (
                 <motion.div
                   key="tab-settle"
-                  initial={{ opacity: 0, y: 18, scale: 0.96 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -14, scale: 0.96 }}
-                  transition={popSpring}
+                  initial={{ opacity: 0, y: 14 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -14 }}
+                  transition={{ duration: 0.38, ease: SILK_EASE }}
                   className="bg-white rounded-3xl p-5 sm:p-6 shadow-sm border border-black/5 space-y-4 my-auto"
                 >
                   <div className="flex items-center justify-between">
@@ -598,10 +651,10 @@ export default function LandingPage({ onOpenAuth }) {
               {activeFeature === 'balances' && (
                 <motion.div
                   key="tab-balances"
-                  initial={{ opacity: 0, y: 18, scale: 0.96 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -14, scale: 0.96 }}
-                  transition={popSpring}
+                  initial={{ opacity: 0, y: 14 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -14 }}
+                  transition={{ duration: 0.38, ease: SILK_EASE }}
                   className="my-auto space-y-3"
                 >
                   {[
@@ -613,7 +666,7 @@ export default function LandingPage({ onOpenAuth }) {
                       key={item.name}
                       initial={{ opacity: 0, x: -12 }}
                       animate={{ opacity: 1, x: 0 }}
-                      transition={{ ...popSpring, delay: i * 0.06 }}
+                      transition={{ duration: 0.45, ease: SILK_EASE, delay: i * 0.06 }}
                       className="bg-white rounded-2xl p-4 shadow-xs border border-black/5 flex items-center justify-between gap-4"
                     >
                       <div className="flex-1">
@@ -627,7 +680,7 @@ export default function LandingPage({ onOpenAuth }) {
                           <motion.div
                             initial={{ width: 0 }}
                             animate={{ width: `${item.pct}%` }}
-                            transition={{ duration: 0.5, delay: 0.1 + i * 0.08 }}
+                            transition={{ duration: 0.65, ease: SILK_EASE, delay: 0.1 + i * 0.08 }}
                             className={`h-full rounded-full ${
                               item.tone === 'emerald' ? 'bg-emerald-500' : 'bg-rose-400'
                             }`}
@@ -651,10 +704,10 @@ export default function LandingPage({ onOpenAuth }) {
               {activeFeature === 'custom' && (
                 <motion.div
                   key="tab-custom"
-                  initial={{ opacity: 0, y: 18, scale: 0.96 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -14, scale: 0.96 }}
-                  transition={popSpring}
+                  initial={{ opacity: 0, y: 14 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -14 }}
+                  transition={{ duration: 0.38, ease: SILK_EASE }}
                   className="bg-white rounded-3xl p-6 shadow-sm border border-black/5 my-auto space-y-4"
                 >
                   <div className="flex items-center justify-between">
@@ -671,7 +724,8 @@ export default function LandingPage({ onOpenAuth }) {
                       return (
                         <motion.button
                           key={person}
-                          whileTap={{ scale: 0.92 }}
+                          whileTap={{ scale: 0.94 }}
+                          transition={SILK_SPRING}
                           type="button"
                           onClick={() => toggleCustomPerson(person)}
                           className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
@@ -702,10 +756,10 @@ export default function LandingPage({ onOpenAuth }) {
               {activeFeature === 'privacy' && (
                 <motion.div
                   key="tab-privacy"
-                  initial={{ opacity: 0, y: 18, scale: 0.96 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -14, scale: 0.96 }}
-                  transition={popSpring}
+                  initial={{ opacity: 0, y: 14 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -14 }}
+                  transition={{ duration: 0.38, ease: SILK_EASE }}
                   className="bg-white rounded-3xl p-6 shadow-sm border border-black/5 my-auto space-y-3"
                 >
                   <div className="flex items-center space-x-2.5">
@@ -733,10 +787,10 @@ export default function LandingPage({ onOpenAuth }) {
         </div>
       </section>
 
-      {/* Section 4: Dual Bento Cards with Scroll-Driven Card Fanning */}
+      {/* Section 4: Dual Bento Cards with Spring-Smoothed Scroll Fanning */}
       <section ref={cardsRef} className="max-w-6xl mx-auto px-4 sm:px-6 py-12 sm:py-16">
         <motion.div
-          variants={popVariants}
+          variants={silkReveal}
           initial="hidden"
           whileInView="visible"
           viewport={{ once: true, amount: 0.2 }}
@@ -749,12 +803,13 @@ export default function LandingPage({ onOpenAuth }) {
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <motion.div
-            variants={popVariants}
-            custom={0.05}
+            variants={silkReveal}
+            custom={0.04}
             initial="hidden"
             whileInView="visible"
             viewport={{ once: true, amount: 0.2 }}
             whileHover={{ y: -5 }}
+            transition={SILK_SPRING}
             className="bg-[#F4F5F7] rounded-[28px] p-6 sm:p-8 flex flex-col justify-between overflow-hidden min-h-[340px]"
           >
             <div>
@@ -773,7 +828,7 @@ export default function LandingPage({ onOpenAuth }) {
             <div className="relative h-44 mt-6 flex items-end justify-center">
               <motion.div
                 style={{ rotate: cardLeftRotate, y: cardFloatY }}
-                className="w-56 h-36 rounded-2xl bg-[#090A0C] text-white p-4 shadow-xl -translate-x-5 translate-y-2 border border-white/10 flex flex-col justify-between"
+                className="w-56 h-36 rounded-2xl bg-[#090A0C] text-white p-4 shadow-xl -translate-x-5 translate-y-2 border border-white/10 flex flex-col justify-between will-change-transform"
               >
                 <div className="flex justify-between items-center text-[10px] text-neutral-400">
                   <span className="font-bold text-white">SPLITEASY</span>
@@ -787,7 +842,7 @@ export default function LandingPage({ onOpenAuth }) {
 
               <motion.div
                 style={{ rotate: cardRightRotate, y: cardFloatY }}
-                className="w-56 h-36 rounded-2xl bg-gradient-to-br from-emerald-200/80 to-emerald-50/90 backdrop-blur-md text-[#090A0C] p-4 shadow-lg translate-x-5 border border-emerald-300/60 flex flex-col justify-between"
+                className="w-56 h-36 rounded-2xl bg-gradient-to-br from-emerald-200/80 to-emerald-50/90 backdrop-blur-md text-[#090A0C] p-4 shadow-lg translate-x-5 border border-emerald-300/60 flex flex-col justify-between will-change-transform"
               >
                 <div className="flex justify-between items-center text-[10px] font-semibold text-emerald-900">
                   <span>FLAT 402</span>
@@ -802,12 +857,13 @@ export default function LandingPage({ onOpenAuth }) {
           </motion.div>
 
           <motion.div
-            variants={popVariants}
-            custom={0.15}
+            variants={silkReveal}
+            custom={0.12}
             initial="hidden"
             whileInView="visible"
             viewport={{ once: true, amount: 0.2 }}
             whileHover={{ y: -5 }}
+            transition={SILK_SPRING}
             className="bg-[#F4F5F7] rounded-[28px] p-6 sm:p-8 flex flex-col justify-between min-h-[340px]"
           >
             <div>
@@ -826,10 +882,11 @@ export default function LandingPage({ onOpenAuth }) {
             </div>
 
             <motion.div
-              initial={{ opacity: 0, y: 20, scale: 0.94 }}
-              whileInView={{ opacity: 1, y: 0, scale: 1 }}
-              viewport={{ once: true, amount: 0.3 }}
-              transition={{ ...popSpring, delay: 0.22 }}
+              variants={silkReveal}
+              custom={0.2}
+              initial="hidden"
+              whileInView="visible"
+              viewport={{ once: true, amount: 0.25 }}
               className="mt-6 bg-white rounded-2xl p-4 shadow-md border border-black/5 space-y-2 text-xs"
             >
               <div className="flex items-center justify-between pb-2 border-b border-neutral-100">
@@ -849,10 +906,10 @@ export default function LandingPage({ onOpenAuth }) {
         </div>
       </section>
 
-      {/* Section 5: Dark Glassmorphic How-It-Works with Staggered Pop-Up Cards */}
+      {/* Section 5: Dark Glassmorphic How-It-Works with Staggered Silky Pop-Up */}
       <section id="how-it-works" className="max-w-6xl mx-auto px-3 sm:px-6 py-10">
         <motion.div
-          variants={popVariants}
+          variants={silkReveal}
           initial="hidden"
           whileInView="visible"
           viewport={{ once: true, amount: 0.15 }}
@@ -867,7 +924,13 @@ export default function LandingPage({ onOpenAuth }) {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-10">
+          <motion.div
+            variants={silkList}
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true, amount: 0.2 }}
+            className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-10"
+          >
             {[
               {
                 step: '01',
@@ -887,17 +950,14 @@ export default function LandingPage({ onOpenAuth }) {
                 desc: 'Follow the shortest payment list and mark transfers paid.',
                 icon: HandCoins,
               },
-            ].map((item, idx) => {
+            ].map((item) => {
               const Icon = item.icon
               return (
                 <motion.div
                   key={item.step}
-                  variants={popVariants}
-                  custom={0.08 * idx}
-                  initial="hidden"
-                  whileInView="visible"
-                  viewport={{ once: true, amount: 0.2 }}
-                  whileHover={{ y: -4, scale: 1.02 }}
+                  variants={silkItem}
+                  whileHover={{ y: -4 }}
+                  transition={SILK_SPRING}
                   className="dark-glass-card rounded-2xl p-5"
                 >
                   <div className="flex items-center justify-between mb-4">
@@ -909,22 +969,24 @@ export default function LandingPage({ onOpenAuth }) {
                 </motion.div>
               )
             })}
-          </div>
+          </motion.div>
 
           <div className="flex flex-wrap items-center justify-center gap-3">
             <motion.button
-              whileHover={{ scale: 1.04 }}
-              whileTap={{ scale: 0.96 }}
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.97 }}
+              transition={SILK_SPRING}
               onClick={() => onOpenAuth('register')}
-              className="px-6 py-3 rounded-full text-xs sm:text-sm font-semibold bg-white text-[#090A0C] hover:bg-emerald-50 transition-colors"
+              className="px-6 py-3 rounded-full text-xs sm:text-sm font-semibold bg-white text-[#090A0C] hover:bg-emerald-50"
             >
               Get Started Free
             </motion.button>
             <motion.button
-              whileHover={{ scale: 1.04 }}
-              whileTap={{ scale: 0.96 }}
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.97 }}
+              transition={SILK_SPRING}
               onClick={() => onOpenAuth('login')}
-              className="px-6 py-3 rounded-full text-xs sm:text-sm font-semibold bg-white/10 hover:bg-white/15 text-white border border-white/15 transition-colors"
+              className="px-6 py-3 rounded-full text-xs sm:text-sm font-semibold bg-white/10 hover:bg-white/15 text-white border border-white/15"
             >
               Log In to Account
             </motion.button>
@@ -940,12 +1002,12 @@ export default function LandingPage({ onOpenAuth }) {
         </div>
 
         <div className="flex flex-wrap gap-6 text-xs font-medium text-neutral-600">
-          <a href="#settle-stage" className="hover:text-[#090A0C]">
+          <button type="button" onClick={() => scrollToSection('settle-stage')} className="hover:text-[#090A0C]">
             Settle Up
-          </a>
-          <a href="#features" className="hover:text-[#090A0C]">
+          </button>
+          <button type="button" onClick={() => scrollToSection('features')} className="hover:text-[#090A0C]">
             Features
-          </a>
+          </button>
           <button onClick={() => onOpenAuth('login')} className="hover:text-[#090A0C]">
             Log in
           </button>
@@ -957,9 +1019,9 @@ export default function LandingPage({ onOpenAuth }) {
 
       {/* Persistent Bottom-Right Floating Context Toggle */}
       <motion.div
-        initial={{ opacity: 0, y: 20 }}
+        initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ ...popSpring, delay: 0.45 }}
+        transition={{ duration: 0.65, ease: SILK_EASE, delay: 0.45 }}
         className="fixed bottom-4 right-4 z-40 bg-white/90 backdrop-blur-lg border border-black/10 shadow-lg rounded-full p-1 flex items-center text-[11px] font-semibold"
       >
         {Object.entries(SCENARIO_MODES).map(([key, item]) => (
@@ -974,7 +1036,7 @@ export default function LandingPage({ onOpenAuth }) {
             {floatingMode === key && (
               <motion.span
                 layoutId="floatingModePill"
-                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                transition={SILK_SPRING}
                 className="absolute inset-0 rounded-full bg-[#090A0C] -z-10"
               />
             )}

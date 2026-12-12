@@ -2,7 +2,6 @@
 
 @layer base {
   html {
-    scroll-behavior: smooth;
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
   }
 
@@ -22,9 +21,9 @@
 
 /* Subtle glassmorphic card inside obsidian dark sections */
 .dark-glass-card {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.02) 100%);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.065) 0%, rgba(255, 255, 255, 0.02) 100%);
   border: 1px solid rgba(255, 255, 255, 0.11);
-  backdrop-filter: blur(14px);
+  backdrop-filter: blur(12px);
 }
 
 /* Confetti micro-celebration on full settle-up */
