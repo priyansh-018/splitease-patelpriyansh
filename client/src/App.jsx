@@ -907,11 +907,13 @@ export default function App() {
                       </div>
                     ) : (
                       <div className="space-y-3">
-                        {groups.map((group) => (
+                        {groups.map((group, idx) => (
                           <motion.div
                             key={group._id}
+                            initial={{ opacity: 0, y: 16, scale: 0.96 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            transition={{ type: 'spring', stiffness: 260, damping: 24, delay: idx * 0.05 }}
                             whileHover={{ y: -2 }}
-                            transition={{ duration: 0.18 }}
                             className="p-4 rounded-2xl border border-black/5 bg-[#F4F5F7] hover:bg-white hover:shadow-md transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                           >
                             <div>
@@ -1291,14 +1293,17 @@ export default function App() {
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      {settlementData.balances.map((b) => {
+                      {settlementData.balances.map((b, idx) => {
                         const status = b.balance > 0.01 ? 'owed' : b.balance < -0.01 ? 'owes' : 'settled'
                         const diff = Math.abs(b.balance)
                         const barPct = Math.min(100, Math.round((b.paid / maxPaid) * 100))
 
                         return (
-                          <div
+                          <motion.div
                             key={b.name}
+                            initial={{ opacity: 0, y: 14, scale: 0.95 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            transition={{ type: 'spring', stiffness: 260, damping: 22, delay: idx * 0.05 }}
                             className={`p-3.5 rounded-2xl border ${
                               status === 'owed'
                                 ? 'bg-emerald-50/70 border-emerald-200'
@@ -1356,7 +1361,7 @@ export default function App() {
                                 {status === 'settled' && <span className="text-neutral-400">₹0</span>}
                               </span>
                             </div>
-                          </div>
+                          </motion.div>
                         )
                       })}
                     </div>
@@ -1378,7 +1383,7 @@ export default function App() {
                       <p className="text-xs text-neutral-400 py-6 text-center italic">No expenses added yet.</p>
                     ) : (
                       <div className="divide-y divide-neutral-100 max-h-[360px] overflow-y-auto">
-                        {expenses.map((exp) => {
+                        {expenses.map((exp, idx) => {
                           const isEditing = editingExpenseId === exp._id
                           const formattedDate = exp.date
                             ? new Date(exp.date).toLocaleDateString([], { month: 'short', day: 'numeric' })
@@ -1390,7 +1395,13 @@ export default function App() {
                             exp.splitAmong.length < groupMembers.length
 
                           return (
-                            <div key={exp._id} className="py-3">
+                            <motion.div
+                              key={exp._id}
+                              initial={{ opacity: 0, y: 10 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              transition={{ type: 'spring', stiffness: 280, damping: 24, delay: Math.min(idx * 0.04, 0.25) }}
+                              className="py-3"
+                            >
                               {isEditing ? (
                                 <div className="p-3 rounded-2xl bg-[#F4F5F7] border border-black/5 space-y-2.5">
                                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -1515,7 +1526,7 @@ export default function App() {
                                   </div>
                                 </div>
                               )}
-                            </div>
+                            </motion.div>
                           )
                         })}
                       </div>
