@@ -5,7 +5,7 @@ SplitEasy is a full-stack MERN expense-splitting application built across the **
 Users can sign up and log in with JWT authentication, create private groups (2 to 6 members), record shared or custom-split expenses, view real-time balances, and settle debts with minimum transactions.
 
 **Live App (Frontend):** https://spliteasy-azure-sigma.vercel.app/  
-*(Add your Render `/api/health` URL here once deployed: `https://<your-render-service>.onrender.com/api/health`)*
+**Live Backend Health:** https://splitease-f6ut.onrender.com/api/health
 
 > **Note on Free Hosting (Cold Start):** On Render's free tier, the backend server sleeps after 15 minutes of inactivity. The very first request after a break may take up to ~60 seconds while the server wakes up.
 

@@ -24,23 +24,74 @@ import {
   FolderOpen,
   Lock,
   Mail,
-  User as UserIcon
+  User as UserIcon,
+  Copy
 } from 'lucide-react'
+import LandingPage from './LandingPage'
 
 const rawApiUrl = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/+$/, '')
 const API_BASE = rawApiUrl.endsWith('/api') ? rawApiUrl : `${rawApiUrl}/api`
 const TOKEN_KEY = 'spliteasy_token'
+
+const AVATAR_TONES = [
+  'bg-stone-900 text-white',
+  'bg-emerald-100 text-emerald-800',
+  'bg-amber-100 text-amber-800',
+  'bg-sky-100 text-sky-800',
+  'bg-rose-100 text-rose-800',
+  'bg-violet-100 text-violet-800',
+]
+
+function getAvatarTone(name) {
+  let hash = 0
+  for (let i = 0; i < name.length; i++) {
+    hash = name.charCodeAt(i) + ((hash << 5) - hash)
+  }
+  return AVATAR_TONES[Math.abs(hash) % AVATAR_TONES.length]
+}
+
+function getInitials(name) {
+  return String(name || '')
+    .trim()
+    .split(/\s+/)
+    .map((p) => p[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase()
+}
 
 function formatMoney(val) {
   const num = Number(val || 0)
   return Number.isInteger(num) ? num.toLocaleString() : num.toFixed(2)
 }
 
+function launchConfetti() {
+  const colors = ['#10b981', '#1c1917', '#f59e0b', '#0ea5e9', '#f43f5e']
+  const cx = window.innerWidth / 2
+  const cy = window.innerHeight / 3
+
+  for (let i = 0; i < 28; i++) {
+    const piece = document.createElement('div')
+    piece.className = 'confetti-piece'
+    const angle = (Math.PI * 2 * i) / 28 + (Math.random() - 0.5) * 0.4
+    const dist = 90 + Math.random() * 140
+    piece.style.left = `${cx}px`
+    piece.style.top = `${cy}px`
+    piece.style.backgroundColor = colors[i % colors.length]
+    piece.style.setProperty('--tx', `${Math.cos(angle) * dist}px`)
+    piece.style.setProperty('--ty', `${Math.sin(angle) * dist - 40}px`)
+    piece.style.setProperty('--rot', `${Math.round(Math.random() * 520 - 260)}deg`)
+    document.body.appendChild(piece)
+    setTimeout(() => piece.remove(), 950)
+  }
+}
+
 export default function App() {
-  // --- Auth State ---
+  // --- Auth & View State ---
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY) || '')
   const [user, setUser] = useState(null)
   const [authChecking, setAuthChecking] = useState(!!localStorage.getItem(TOKEN_KEY))
+  const [loggedOutView, setLoggedOutView] = useState('landing') // 'landing' | 'auth'
   const [authMode, setAuthMode] = useState('login') // 'login' | 'register'
   const [authName, setAuthName] = useState('')
   const [authEmail, setAuthEmail] = useState('')
@@ -59,6 +110,7 @@ export default function App() {
   })
   const [loading, setLoading] = useState(false)
   const [payingKey, setPayingKey] = useState('')
+  const [copiedSummary, setCopiedSummary] = useState(false)
   const [error, setError] = useState('')
 
   // --- Create Group Form State ---
@@ -84,7 +136,7 @@ export default function App() {
   const [editPaidBy, setEditPaidBy] = useState('')
   const [editSplitAmong, setEditSplitAmong] = useState([])
 
-  // --- Logout Helper ---
+  // --- Logout Helper (always sends logged-out user to login screen) ---
   const logout = useCallback((message = '') => {
     localStorage.removeItem(TOKEN_KEY)
     setToken('')
@@ -93,6 +145,8 @@ export default function App() {
     setSelectedGroup(null)
     setExpenses([])
     setSettlementData({ total: 0, sharePerPerson: 0, balances: [], payments: [] })
+    setLoggedOutView('auth')
+    setAuthMode('login')
     setError(message)
   }, [])
 
@@ -174,6 +228,7 @@ export default function App() {
       ])
       setExpenses(expData)
       setSettlementData(settleData)
+      return settleData
     },
     [apiFetch]
   )
@@ -336,7 +391,7 @@ export default function App() {
     }
   }
 
-  // --- Split Toggle Helpers (Stretch Goal 2) ---
+  // --- Split Toggle Helpers ---
   const groupMembers = useMemo(() => selectedGroup?.members || [], [selectedGroup])
   const activePaidBy = groupMembers.includes(paidBy) ? paidBy : groupMembers[0] || ''
   const activeSplitAmong = useMemo(() => {
@@ -437,7 +492,7 @@ export default function App() {
     }
   }
 
-  // --- Mark Payment as Paid (Stretch Goal 1) ---
+  // --- Mark Payment as Paid ---
   const handleMarkAsPaid = async (payment) => {
     const key = `${payment.from}->${payment.to}`
     setPayingKey(key)
@@ -451,7 +506,10 @@ export default function App() {
           amount: payment.amount,
         }),
       })
-      await refreshGroupDetails(selectedGroup._id)
+      const updated = await refreshGroupDetails(selectedGroup._id)
+      if (updated.payments.length === 0) {
+        launchConfetti()
+      }
     } catch (err) {
       setError(err.message)
     } finally {
@@ -459,31 +517,85 @@ export default function App() {
     }
   }
 
+  // --- Copy WhatsApp-Ready Settle Up Summary ---
+  const handleCopySummary = async () => {
+    if (!selectedGroup) return
+    const lines = [
+      `SplitEasy — ${selectedGroup.name}`,
+      `Total: ₹${formatMoney(settlementData.total)} | Share: ₹${formatMoney(settlementData.sharePerPerson)}/person`,
+      '',
+      ...(settlementData.payments.length === 0
+        ? ['All settled up!']
+        : settlementData.payments.map((p) => `• ${p.from} pays ${p.to} ₹${formatMoney(p.amount)}`)),
+    ]
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'))
+      setCopiedSummary(true)
+      setTimeout(() => setCopiedSummary(false), 1800)
+    } catch {
+      setError('Could not copy to clipboard.')
+    }
+  }
+
+  // Max paid value for balance bar proportions
+  const maxPaid = useMemo(() => {
+    const maxVal = Math.max(...settlementData.balances.map((b) => Math.max(b.paid, b.share)), 0)
+    return maxVal > 0 ? maxVal : 1
+  }, [settlementData.balances])
+
   // --- Loading Auth Check Screen ---
   if (authChecking) {
     return (
-      <div className="min-h-screen bg-[#FAF8F5] text-stone-900 flex items-center justify-center">
-        <div className="flex items-center space-x-2 text-sm text-stone-600">
-          <Loader2 className="w-5 h-5 animate-spin text-stone-800" />
+      <div className="min-h-screen bg-warm-grid text-stone-900 flex items-center justify-center">
+        <div className="flex items-center space-x-2 text-sm text-stone-600 bg-white px-4 py-2.5 rounded-xl border border-stone-200 shadow-2xs">
+          <Loader2 className="w-4 h-4 animate-spin text-stone-800" />
           <span>Checking your session...</span>
         </div>
       </div>
     )
   }
 
-  // --- Auth Screens (Login / Register) ---
+  // --- Logged-Out: Landing Page OR Focused Login/Register Screen ---
   if (!user) {
+    if (loggedOutView === 'landing') {
+      return (
+        <LandingPage
+          onOpenAuth={(mode) => {
+            setAuthMode(mode)
+            setLoggedOutView('auth')
+            setError('')
+          }}
+        />
+      )
+    }
+
     return (
-      <div className="min-h-screen bg-[#FAF8F5] text-stone-900 flex flex-col justify-center items-center px-4 py-10">
-        <div className="w-full max-w-md">
-          <div className="flex items-center justify-center space-x-2.5 mb-6">
-            <div className="w-10 h-10 rounded-xl bg-stone-900 text-white flex items-center justify-center shadow-xs">
-              <Wallet className="w-5 h-5" />
+      <div className="min-h-screen bg-warm-grid text-stone-900 flex flex-col justify-center items-center px-4 py-10">
+        <div className="w-full max-w-md animate-fade-up">
+          <div className="flex items-center justify-between mb-6">
+            <button
+              type="button"
+              onClick={() => {
+                setLoggedOutView('landing')
+                setError('')
+              }}
+              className="flex items-center space-x-1 text-xs font-semibold text-stone-600 hover:text-stone-900"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Home</span>
+            </button>
+
+            <div className="flex items-center space-x-2">
+              <div className="w-8 h-8 rounded-xl bg-stone-900 text-white flex items-center justify-center shadow-xs">
+                <Wallet className="w-4 h-4" />
+              </div>
+              <h1 className="text-xl font-bold tracking-tight text-stone-900">SplitEasy</h1>
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-stone-900">SplitEasy</h1>
+
+            <div className="w-12" />
           </div>
 
-          <div className="p-6 rounded-2xl border border-stone-200 bg-white shadow-2xs">
+          <div className="p-6 rounded-3xl border border-stone-200 bg-white shadow-sm">
             <div className="grid grid-cols-2 gap-1 p-1 bg-stone-100 rounded-xl mb-5 text-xs font-semibold">
               <button
                 type="button"
@@ -568,7 +680,7 @@ export default function App() {
               <button
                 type="submit"
                 disabled={authSubmitting}
-                className="w-full py-2.5 px-4 rounded-xl text-sm font-medium bg-stone-900 hover:bg-stone-800 text-white transition-colors flex items-center justify-center space-x-2 disabled:opacity-50"
+                className="w-full py-2.5 px-4 rounded-xl text-sm font-semibold bg-stone-900 hover:bg-stone-800 text-white transition-colors flex items-center justify-center space-x-2 disabled:opacity-50"
               >
                 {authSubmitting ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -587,7 +699,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#FAF8F5] text-stone-900 font-sans pb-14">
+    <div className="min-h-screen bg-warm-grid text-stone-900 font-sans pb-14">
       {/* Top Navbar */}
       <header className="border-b border-stone-200 bg-[#FAF8F5]/90 backdrop-blur-md sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 py-3.5 flex items-center justify-between gap-3">
@@ -608,12 +720,15 @@ export default function App() {
           </button>
 
           <div className="flex items-center space-x-3">
-            <span className="text-xs font-medium text-stone-600 hidden sm:inline">
-              Signed in as <strong className="text-stone-900">{user.name}</strong>
-            </span>
+            <div className="hidden sm:flex items-center space-x-2 bg-white px-2.5 py-1 rounded-xl border border-stone-200">
+              <span className="w-5 h-5 rounded-full bg-stone-900 text-white text-[10px] font-bold flex items-center justify-center">
+                {getInitials(user.name)}
+              </span>
+              <span className="text-xs font-semibold text-stone-800">{user.name}</span>
+            </div>
             <button
               onClick={() => logout('')}
-              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 transition-colors border border-stone-200"
+              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-stone-700 bg-white hover:bg-stone-100 transition-colors border border-stone-200"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>Logout</span>
@@ -625,7 +740,7 @@ export default function App() {
       <main className="max-w-5xl mx-auto px-4 py-6">
         {/* Error Alert */}
         {error && (
-          <div className="mb-6 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm flex items-center justify-between gap-2">
+          <div className="mb-6 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm flex items-center justify-between gap-2 animate-fade-up">
             <div className="flex items-center space-x-2">
               <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
               <span>{error}</span>
@@ -640,13 +755,13 @@ export default function App() {
         {loading && (
           <div className="mb-4 p-3 text-center text-xs text-stone-500 flex items-center justify-center space-x-2">
             <Loader2 className="w-4 h-4 animate-spin text-stone-700" />
-            <span>Loading...</span>
+            <span>Syncing with server...</span>
           </div>
         )}
 
         {/* VIEW 1: GROUPS LIST & CREATE GROUP */}
         {!selectedGroup ? (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-fade-up">
             <div className="lg:col-span-5">
               <div className="p-5 rounded-2xl border border-stone-200 bg-white shadow-2xs">
                 <div className="flex items-center space-x-2 mb-4">
@@ -669,7 +784,7 @@ export default function App() {
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-xs font-medium text-stone-600">Add Members (2 to 6)</label>
-                      <span className="text-[11px] text-stone-400">{draftMembers.length} / 6</span>
+                      <span className="text-[11px] font-mono text-stone-400">{draftMembers.length}/6</span>
                     </div>
 
                     <form onSubmit={handleAddDraftMember} className="flex gap-2 mb-2.5">
@@ -699,6 +814,9 @@ export default function App() {
                             key={m}
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium bg-stone-50 text-stone-800 border border-stone-200"
                           >
+                            <span className={`w-4 h-4 rounded-full text-[9px] font-bold flex items-center justify-center ${getAvatarTone(m)}`}>
+                              {getInitials(m)}
+                            </span>
                             {m}
                             <button
                               type="button"
@@ -716,7 +834,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleCreateGroup}
-                    className="w-full py-2.5 px-4 rounded-xl text-sm font-medium bg-stone-900 hover:bg-stone-800 text-white transition-colors flex items-center justify-center space-x-1.5"
+                    className="w-full py-2.5 px-4 rounded-xl text-sm font-semibold bg-stone-900 hover:bg-stone-800 text-white transition-colors flex items-center justify-center space-x-1.5"
                   >
                     <PlusCircle className="w-4 h-4" />
                     <span>Create Group</span>
@@ -732,7 +850,7 @@ export default function App() {
                     <Users className="w-4 h-4 text-stone-800" />
                     <h2 className="font-semibold text-stone-900 text-sm">Your Groups</h2>
                   </div>
-                  <span className="text-xs px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 border border-stone-200">
+                  <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 border border-stone-200">
                     {groups.length}
                   </span>
                 </div>
@@ -750,16 +868,19 @@ export default function App() {
                     {groups.map((group) => (
                       <div
                         key={group._id}
-                        className="p-4 rounded-xl border border-stone-200 bg-stone-50/70 hover:bg-stone-50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        className="p-4 rounded-2xl border border-stone-200 bg-stone-50/70 hover:bg-white hover:shadow-xs transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                       >
                         <div>
-                          <h3 className="font-semibold text-stone-900 text-sm">{group.name}</h3>
-                          <div className="flex flex-wrap gap-1.5 mt-1.5">
+                          <h3 className="font-bold text-stone-900 text-sm">{group.name}</h3>
+                          <div className="flex flex-wrap gap-1.5 mt-2">
                             {group.members.map((m) => (
                               <span
                                 key={m}
-                                className="text-[11px] px-2 py-0.5 rounded-lg bg-white border border-stone-200 text-stone-600 font-medium"
+                                className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-lg bg-white border border-stone-200 text-stone-700 font-medium"
                               >
+                                <span className={`w-3.5 h-3.5 rounded-full text-[8px] font-bold flex items-center justify-center ${getAvatarTone(m)}`}>
+                                  {getInitials(m)}
+                                </span>
                                 {m}
                               </span>
                             ))}
@@ -769,7 +890,7 @@ export default function App() {
                         <div className="flex items-center space-x-2 shrink-0">
                           <button
                             onClick={() => openGroup(group)}
-                            className="px-3 py-1.5 rounded-xl text-xs font-medium bg-stone-900 hover:bg-stone-800 text-white transition-colors flex items-center space-x-1"
+                            className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-stone-900 hover:bg-stone-800 text-white transition-colors flex items-center space-x-1"
                           >
                             <span>Open</span>
                             <ArrowRight className="w-3.5 h-3.5" />
@@ -791,7 +912,7 @@ export default function App() {
           </div>
         ) : (
           /* VIEW 2: EXPENSE & SETTLE UP PAGE INSIDE SELECTED GROUP */
-          <div>
+          <div className="animate-fade-up">
             {/* Group Sub-Header */}
             <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-3">
@@ -830,7 +951,7 @@ export default function App() {
                   </form>
                 ) : (
                   <div className="flex items-center space-x-2">
-                    <h2 className="text-lg font-bold text-stone-900">{selectedGroup.name}</h2>
+                    <h2 className="text-lg font-extrabold tracking-tight text-stone-900">{selectedGroup.name}</h2>
                     <button
                       onClick={() => {
                         setRenameValue(selectedGroup.name)
@@ -854,7 +975,7 @@ export default function App() {
                 </div>
                 <div>
                   <p className="text-xs uppercase font-medium text-stone-500">Total Spent</p>
-                  <p className="text-xl font-extrabold tracking-tight">₹{formatMoney(settlementData.total)}</p>
+                  <p className="text-xl font-extrabold font-mono tracking-tight">₹{formatMoney(settlementData.total)}</p>
                 </div>
               </div>
 
@@ -864,8 +985,8 @@ export default function App() {
                 </div>
                 <div>
                   <p className="text-xs uppercase font-medium text-stone-500">Group Members</p>
-                  <p className="text-xl font-extrabold tracking-tight">
-                    {groupMembers.length} <span className="text-xs font-normal text-stone-400">/ 6</span>
+                  <p className="text-xl font-extrabold font-mono tracking-tight">
+                    {groupMembers.length} <span className="text-xs font-sans font-normal text-stone-400">/ 6</span>
                   </p>
                 </div>
               </div>
@@ -876,9 +997,9 @@ export default function App() {
                 </div>
                 <div>
                   <p className="text-xs uppercase font-medium text-stone-500">Share Per Person</p>
-                  <p className="text-xl font-extrabold tracking-tight">
+                  <p className="text-xl font-extrabold font-mono tracking-tight">
                     ₹{formatMoney(settlementData.sharePerPerson)}{' '}
-                    <span className="text-xs font-normal text-stone-400">/ person</span>
+                    <span className="text-xs font-sans font-normal text-stone-400">/ person</span>
                   </p>
                 </div>
               </div>
@@ -895,8 +1016,8 @@ export default function App() {
                       <Users className="w-4 h-4 text-stone-800" />
                       <h3 className="font-semibold text-stone-900 text-sm">Members</h3>
                     </div>
-                    <span className="text-xs px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 border border-stone-200">
-                      {groupMembers.length} of 6
+                    <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 border border-stone-200">
+                      {groupMembers.length}/6
                     </span>
                   </div>
 
@@ -906,7 +1027,9 @@ export default function App() {
                         key={name}
                         className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium bg-stone-50 text-stone-800 border border-stone-200"
                       >
-                        <span className="w-1.5 h-1.5 rounded-full bg-stone-700"></span>
+                        <span className={`w-4 h-4 rounded-full text-[9px] font-bold flex items-center justify-center ${getAvatarTone(name)}`}>
+                          {getInitials(name)}
+                        </span>
                         {name}
                       </span>
                     ))}
@@ -960,7 +1083,7 @@ export default function App() {
                           placeholder="900"
                           value={amount}
                           onChange={(e) => setAmount(e.target.value)}
-                          className="w-full text-sm px-3 py-2 rounded-xl border border-stone-200 bg-stone-50 focus:outline-hidden focus:ring-2 focus:ring-stone-400 font-semibold"
+                          className="w-full text-sm px-3 py-2 rounded-xl border border-stone-200 bg-stone-50 focus:outline-hidden focus:ring-2 focus:ring-stone-400 font-semibold font-mono"
                         />
                       </div>
 
@@ -980,7 +1103,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Stretch Goal: Choose who shares this expense */}
+                    {/* Split Among */}
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
                         <label className="text-xs font-medium text-stone-600">Split Among</label>
@@ -1015,7 +1138,7 @@ export default function App() {
 
                     <button
                       type="submit"
-                      className="w-full mt-2 py-2.5 px-4 rounded-xl text-sm font-medium bg-stone-900 hover:bg-stone-800 text-white transition-colors flex items-center justify-center space-x-1.5"
+                      className="w-full mt-2 py-2.5 px-4 rounded-xl text-sm font-semibold bg-stone-900 hover:bg-stone-800 text-white transition-colors flex items-center justify-center space-x-1.5"
                     >
                       <PlusCircle className="w-4 h-4" />
                       <span>Add Expense</span>
@@ -1026,26 +1149,38 @@ export default function App() {
 
               {/* Right Column: Settle Up, Balances, Expenses */}
               <div className="lg:col-span-7 space-y-6">
-                {/* Settle Up Section (Backend GET /api/groups/:id/settlements) */}
+                {/* Settle Up Section */}
                 <div className="p-5 rounded-2xl border border-stone-200 bg-white shadow-2xs">
-                  <div className="flex items-center justify-between mb-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                     <div className="flex items-center space-x-2">
-                      <div className="p-1 rounded-lg bg-stone-100 text-stone-800 border border-stone-200">
+                      <div className="p-1.5 rounded-lg bg-stone-100 text-stone-800 border border-stone-200">
                         <HandCoins className="w-4 h-4" />
                       </div>
-                      <h3 className="font-semibold text-stone-900 text-sm">Settle Up</h3>
+                      <div>
+                        <h3 className="font-semibold text-stone-900 text-sm">Settle Up</h3>
+                      </div>
                     </div>
-                    <span className="text-[11px] font-medium text-stone-400">
-                      {settlementData.payments.length === 0
-                        ? '0 payments left'
-                        : `${settlementData.payments.length} payment${settlementData.payments.length > 1 ? 's' : ''}`}
-                    </span>
+                    <div className="flex items-center space-x-2">
+                      <span className="text-[11px] font-mono text-stone-400">
+                        {settlementData.payments.length === 0
+                          ? '0 left'
+                          : `${settlementData.payments.length} transfer${settlementData.payments.length > 1 ? 's' : ''}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleCopySummary}
+                        className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-200 transition-colors"
+                      >
+                        {copiedSummary ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                        <span>{copiedSummary ? 'Copied!' : 'Copy'}</span>
+                      </button>
+                    </div>
                   </div>
 
                   {settlementData.payments.length === 0 ? (
-                    <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center justify-center space-x-1.5">
+                    <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center justify-center space-x-1.5">
                       <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      <span className="font-medium">All settled! There is nothing left to pay.</span>
+                      <span className="font-semibold">All settled! There is nothing left to pay.</span>
                     </div>
                   ) : (
                     <div className="space-y-2.5">
@@ -1057,10 +1192,11 @@ export default function App() {
                             key={key}
                             className="p-3 rounded-xl bg-stone-50 border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
                           >
-                            <p className="text-xs sm:text-sm text-stone-700">
-                              <strong className="font-bold text-stone-900">{p.from}</strong> pays{' '}
-                              <strong className="font-bold text-stone-900">{p.to}</strong>{' '}
-                              <span className="font-bold font-mono text-stone-900 bg-white px-2 py-0.5 rounded border border-stone-200 ml-1">
+                            <p className="text-xs sm:text-sm text-stone-700 flex flex-wrap items-center gap-1.5">
+                              <strong className="font-bold text-stone-900">{p.from}</strong>
+                              <span>pays</span>
+                              <strong className="font-bold text-stone-900">{p.to}</strong>
+                              <span className="font-bold font-mono text-stone-900 bg-white px-2 py-0.5 rounded-lg border border-stone-200">
                                 ₹{formatMoney(p.amount)}
                               </span>
                             </p>
@@ -1092,7 +1228,7 @@ export default function App() {
                       <h3 className="font-semibold text-stone-900 text-sm">Balance Breakdown</h3>
                     </div>
                     <span className="text-xs text-stone-500">
-                      Equal share: <strong className="text-stone-900">₹{formatMoney(settlementData.sharePerPerson)}</strong>
+                      Equal share: <strong className="font-mono text-stone-900">₹{formatMoney(settlementData.sharePerPerson)}</strong>
                     </span>
                   </div>
 
@@ -1100,6 +1236,8 @@ export default function App() {
                     {settlementData.balances.map((b) => {
                       const status = b.balance > 0.01 ? 'owed' : b.balance < -0.01 ? 'owes' : 'settled'
                       const diff = Math.abs(b.balance)
+                      const barPct = Math.min(100, Math.round((b.paid / maxPaid) * 100))
+
                       return (
                         <div
                           key={b.name}
@@ -1111,34 +1249,53 @@ export default function App() {
                               : 'bg-stone-50 border-stone-200'
                           }`}
                         >
-                          <div className="flex items-center justify-between mb-1">
-                            <span className="font-bold text-xs text-stone-900">{b.name}</span>
+                          <div className="flex items-center justify-between mb-1.5">
+                            <div className="flex items-center space-x-1.5 min-w-0">
+                              <span className={`w-5 h-5 rounded-full text-[9px] font-bold flex items-center justify-center shrink-0 ${getAvatarTone(b.name)}`}>
+                                {getInitials(b.name)}
+                              </span>
+                              <span className="font-bold text-xs text-stone-900 truncate">{b.name}</span>
+                            </div>
                             {status === 'owed' && (
-                              <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded-full flex items-center">
+                              <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded-full flex items-center shrink-0">
                                 <ArrowUpRight className="w-3 h-3 mr-0.5" /> owed
                               </span>
                             )}
                             {status === 'owes' && (
-                              <span className="text-[10px] font-semibold text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded-full flex items-center">
+                              <span className="text-[10px] font-semibold text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded-full flex items-center shrink-0">
                                 <ArrowDownRight className="w-3 h-3 mr-0.5" /> owes
                               </span>
                             )}
                             {status === 'settled' && (
-                              <span className="text-[10px] font-medium text-stone-600 bg-stone-200 px-1.5 py-0.5 rounded-full">
+                              <span className="text-[10px] font-medium text-stone-600 bg-stone-200 px-1.5 py-0.5 rounded-full shrink-0">
                                 settled
                               </span>
                             )}
                           </div>
 
-                          <p className="text-[11px] text-stone-500 mb-1">
-                            Paid: <span className="font-medium text-stone-700">₹{formatMoney(b.paid)}</span>
-                          </p>
+                          <div className="w-full h-1.5 rounded-full bg-stone-200/70 overflow-hidden mb-2">
+                            <div
+                              className={`h-full rounded-full transition-all duration-300 ${
+                                status === 'owed'
+                                  ? 'bg-emerald-500'
+                                  : status === 'owes'
+                                  ? 'bg-rose-400'
+                                  : 'bg-stone-500'
+                              }`}
+                              style={{ width: `${barPct}%` }}
+                            />
+                          </div>
 
-                          <p className="text-xs font-bold font-mono">
-                            {status === 'owed' && <span className="text-emerald-700">+₹{formatMoney(diff)}</span>}
-                            {status === 'owes' && <span className="text-rose-700">-₹{formatMoney(diff)}</span>}
-                            {status === 'settled' && <span className="text-stone-400">₹0</span>}
-                          </p>
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="text-stone-500">
+                              Paid <span className="font-mono font-medium text-stone-700">₹{formatMoney(b.paid)}</span>
+                            </span>
+                            <span className="text-xs font-bold font-mono">
+                              {status === 'owed' && <span className="text-emerald-700">+₹{formatMoney(diff)}</span>}
+                              {status === 'owes' && <span className="text-rose-700">-₹{formatMoney(diff)}</span>}
+                              {status === 'settled' && <span className="text-stone-400">₹0</span>}
+                            </span>
+                          </div>
                         </div>
                       )
                     })}
@@ -1152,7 +1309,7 @@ export default function App() {
                       <Receipt className="w-4 h-4 text-stone-800" />
                       <h3 className="font-semibold text-stone-900 text-sm">Expenses History</h3>
                     </div>
-                    <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 border border-stone-200">
+                    <span className="text-xs font-mono font-medium px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 border border-stone-200">
                       {expenses.length}
                     </span>
                   </div>
